@@ -297,6 +297,7 @@ const manualIndexState = {
   dragStart: null,
   drawElement: null,
   selectedId: null,
+  context: null,
 };
 
 els.modeTabs.forEach((tab) => {
@@ -665,6 +666,59 @@ function cloneManualMappings(mappings) {
   }));
 }
 
+async function resolveManualIndexPdfData(context) {
+  if (context?.file) {
+    const bytes = new Uint8Array(await context.file.arrayBuffer());
+    if (!bytes.byteLength) throw new Error('The selected index PDF is empty.');
+    return bytes;
+  }
+  if (context?.data instanceof Uint8Array) {
+    if (!context.data.byteLength) throw new Error('The binder index source is empty.');
+    return context.data.slice();
+  }
+  if (context?.data instanceof ArrayBuffer) {
+    if (!context.data.byteLength) throw new Error('The binder index source is empty.');
+    return new Uint8Array(context.data.slice(0));
+  }
+  throw new Error('No renderable PDF source is available for this index.');
+}
+
+function showManualIndexRenderError(error) {
+  const message = `Could not render index preview: ${friendlyError(error)}`;
+  const canvas = els.manualIndexCanvas;
+  canvas.width = 900;
+  canvas.height = 560;
+  canvas.style.width = '900px';
+  canvas.style.height = '560px';
+  els.manualIndexPreview.style.width = '900px';
+  els.manualIndexPreview.style.height = '560px';
+  els.manualIndexOverlay.style.width = '900px';
+  els.manualIndexOverlay.style.height = '560px';
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#a33a32';
+    ctx.font = '600 18px system-ui, sans-serif';
+    ctx.fillText('Index preview could not be rendered.', 36, 58);
+    ctx.fillStyle = '#596579';
+    ctx.font = '14px system-ui, sans-serif';
+    const compact = String(message).slice(0, 120);
+    ctx.fillText(compact, 36, 88);
+    ctx.restore();
+  }
+  manualIndexState.viewport = null;
+  manualIndexState.textItems = [];
+  els.manualIndexOverlay.innerHTML = '';
+  els.manualIndexPageLabel.textContent = 'Index preview unavailable';
+  els.manualIndexPrev.disabled = true;
+  els.manualIndexNext.disabled = true;
+  els.manualIndexDraw.disabled = true;
+  els.manualIndexReset.disabled = manualIndexState.automaticMappings.length === 0;
+  els.manualIndexStatus.textContent = message;
+}
+
 async function openManualIndexDialog(mode) {
   const context = getManualIndexContext(mode);
   if (!context || !context.pageIndexes.length) {
@@ -677,6 +731,7 @@ async function openManualIndexDialog(mode) {
 
   await closeManualIndexPdf();
   manualIndexState.mode = mode;
+  manualIndexState.context = { ...context, pageIndexes: [...context.pageIndexes] };
   manualIndexState.sourceKey = context.sourceKey;
   manualIndexState.pageIndexes = [...context.pageIndexes];
   manualIndexState.pageCursor = 0;
@@ -695,23 +750,32 @@ async function openManualIndexDialog(mode) {
     : cloneManualMappings(automatic);
 
   els.manualIndexStatus.textContent = `Loading ${context.title}…`;
+  els.manualIndexDraw.disabled = true;
+  els.manualIndexReset.disabled = true;
+  els.manualIndexPrev.disabled = true;
+  els.manualIndexNext.disabled = true;
   els.manualIndexDraw.classList.remove('active');
   els.manualIndexOverlay.classList.remove('draw-mode');
   if (typeof els.manualIndexDialog.showModal === 'function') els.manualIndexDialog.showModal();
   else els.manualIndexDialog.setAttribute('open', '');
 
   try {
-    let data;
-    if (context.file) data = new Uint8Array(await context.file.arrayBuffer());
-    else data = context.data;
+    const data = await resolveManualIndexPdfData(context);
     manualIndexState.loadingTask = pdfjsLib.getDocument({ data });
     manualIndexState.pdf = await manualIndexState.loadingTask.promise;
+
+    const invalidPage = manualIndexState.pageIndexes.find((pageIndex) => !Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= manualIndexState.pdf.numPages);
+    if (invalidPage != null) throw new Error(`Index page ${invalidPage + 1} is outside the loaded PDF (${manualIndexState.pdf.numPages} pages).`);
+
     if (!hasStoredMapping) await augmentManualMappingsWithRawLinks(context);
     await renderManualIndexPage();
     renderManualIndexMapTable();
+    els.manualIndexDraw.disabled = false;
+    els.manualIndexReset.disabled = false;
   } catch (error) {
     console.error('Could not open manual index mapping source.', error);
-    els.manualIndexStatus.textContent = `Could not open index: ${friendlyError(error)}`;
+    showManualIndexRenderError(error);
+    renderManualIndexMapTable();
   }
 }
 
@@ -721,6 +785,7 @@ async function closeManualIndexPdf() {
   }
   manualIndexState.loadingTask = null;
   manualIndexState.pdf = null;
+  manualIndexState.context = null;
 }
 
 function closeManualIndexDialog() {
@@ -821,14 +886,24 @@ async function renderManualIndexPage() {
   els.manualIndexOverlay.style.width = `${viewport.width}px`;
   els.manualIndexOverlay.style.height = `${viewport.height}px`;
 
-  await page.render({ canvasContext: context, viewport }).promise;
+  // PDF pages frequently rely on the viewer's white page background rather than
+  // painting a white rectangle into the page content. An opaque canvas otherwise
+  // initializes black in some browsers, making black index text appear blank.
+  context.save();
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.restore();
+
+  await page.render({ canvasContext: context, viewport, background: '#ffffff' }).promise;
   const textContent = await page.getTextContent();
   manualIndexState.textItems = textContent.items.map(normalizeIndexTextItem).filter(Boolean);
 
   els.manualIndexPageLabel.textContent = `Page ${manualIndexState.pageCursor + 1} of ${manualIndexState.pageIndexes.length} (source PDF page ${sourcePageIndex + 1})`;
   els.manualIndexPrev.disabled = manualIndexState.pageCursor === 0;
   els.manualIndexNext.disabled = manualIndexState.pageCursor === manualIndexState.pageIndexes.length - 1;
-  els.manualIndexStatus.textContent = `${manualIndexState.mappings.filter((mapping) => mapping.pageIndex === sourcePageIndex).length} mapped region${manualIndexState.mappings.filter((mapping) => mapping.pageIndex === sourcePageIndex).length === 1 ? '' : 's'} on this page.`;
+  els.manualIndexDraw.disabled = false;
+  els.manualIndexReset.disabled = false;
+  els.manualIndexStatus.textContent = `${manualIndexState.mappings.filter((mapping) => mapping.pageIndex === sourcePageIndex).length} mapped region${manualIndexState.mappings.filter((mapping) => mapping.pageIndex === sourcePageIndex).length === 1 ? '' : 's'} on this page.${manualIndexState.mappings.length ? '' : ' Draw a region manually to begin.'}`;
   renderManualIndexOverlay();
 }
 
@@ -1712,11 +1787,90 @@ function updateThumbnailClasses() {
   });
 }
 
+
+function extractLikelyTabDividerCandidate(content) {
+  const text = content.items.map((item) => item.str).join(' ').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+
+  // OCR/text layers sometimes split a multi-digit label into separate text
+  // fragments (for example, "TAB 3 4" for printed TAB 34). Accept up to
+  // three digits with internal whitespace, then collapse the whitespace.
+  const pattern = /\bTAB\s*(?:NO\.?\s*)?[:#\-–—]?\s*(?:([A-Z])|(\d(?:\s*\d){0,2}))\b/i;
+  const match = text.slice(0, 600).match(pattern);
+  if (!match) return null;
+
+  const token = match[1]
+    ? String(match[1]).toUpperCase()
+    : String(match[2] || '').replace(/\s+/g, '');
+  if (!token) return null;
+
+  const matchIndex = match.index ?? 0;
+  const remainder = `${text.slice(0, matchIndex)} ${text.slice(matchIndex + match[0].length)}`
+    .replace(/\s+/g, ' ')
+    .trim();
+  const wordCount = text.split(/\s+/).filter(Boolean).length;
+
+  // A physical divider page is normally sparse and dominated by the TAB
+  // label. This rejects ordinary content pages that merely mention "Tab 26".
+  let score = 0;
+  if (matchIndex <= 24) score += 35;
+  else if (matchIndex <= 80) score += 15;
+  if (text.length <= 40) score += 70;
+  else if (text.length <= 100) score += 50;
+  else if (text.length <= 220) score += 25;
+  if (wordCount <= 5) score += 45;
+  else if (wordCount <= 12) score += 25;
+  else if (wordCount <= 20) score += 10;
+  if (remainder.length <= 12) score += 55;
+  else if (remainder.length <= 60) score += 25;
+  else if (remainder.length <= 120) score += 10;
+
+  if (score < 60) return null;
+
+  return {
+    label: `TAB ${token}`,
+    detectedNumber: /^\d+$/.test(token) ? Number(token) : null,
+    score,
+    textLength: text.length,
+  };
+}
+
+function dedupePhysicalTabCandidates(candidates) {
+  const numericBest = new Map();
+  const nonNumeric = [];
+
+  candidates.forEach((candidate) => {
+    if (candidate.detectedNumber == null) {
+      nonNumeric.push(candidate);
+      return;
+    }
+
+    const current = numericBest.get(candidate.detectedNumber);
+    if (!current
+      || candidate.score > current.score
+      || (candidate.score === current.score && candidate.textLength < current.textLength)) {
+      numericBest.set(candidate.detectedNumber, candidate);
+    }
+  });
+
+  return [...numericBest.values(), ...nonNumeric].sort((a, b) => a.pageIndex - b.pageIndex);
+}
+
+function canonicalizePositionalTabs(tabs) {
+  return tabs.map((tab, index) => ({
+    ...tab,
+    detectedLabel: tab.label,
+    position: index + 1,
+    // Editing workflows treat physical tabs as positional assets. Do not let
+    // an OCR misread such as "TAB 3" on printed TAB 34 rename the bookmark.
+    label: `TAB ${index + 1}`,
+  }));
+}
+
 async function detectTabPages() {
   const doc = splitState.pdfjsDoc;
   if (!doc) return;
 
-  const pattern = /\bTAB\s*(?:NO\.?\s*)?[:#\-–—]?\s*([A-Z]|\d{1,3})\b/i;
   let found = 0;
   els.detectTabs.disabled = true;
 
@@ -1725,11 +1879,9 @@ async function detectTabPages() {
       setSplitStatus(`Scanning page ${index + 1} of ${doc.numPages} for tab labels…`);
       const page = await doc.getPage(index + 1);
       const content = await page.getTextContent();
-      const text = content.items.map((item) => item.str).join(' ').replace(/\s+/g, ' ').trim();
-      const match = text.slice(0, 1800).match(pattern);
-      if (match) {
-        const label = `TAB ${String(match[1]).toUpperCase()}`;
-        splitState.detectedLabels.set(index, label);
+      const candidate = extractLikelyTabDividerCandidate(content);
+      if (candidate) {
+        splitState.detectedLabels.set(index, candidate.label);
         if (!splitState.tabMarkers.has(index)) {
           splitState.tabMarkers.add(index);
           splitState.splitAfter.delete(index);
@@ -3703,29 +3855,20 @@ async function loadInsertBinder(file) {
     const pdf = await loadingTask.promise;
     insertState.pageCount = pdf.numPages;
 
-    const pattern = /\bTAB\s*(?:NO\.?\s*)?[:#\-–—]?\s*([A-Z]|\d{1,3})\b/i;
-    const tabs = [];
+    const tabCandidates = [];
 
     for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
       setInsertStatus(`Analyzing page ${pageIndex + 1} of ${pdf.numPages}…`);
       const page = await pdf.getPage(pageIndex + 1);
       const content = await page.getTextContent();
-      const text = content.items.map((item) => item.str).join(' ').replace(/\s+/g, ' ').trim();
-      const match = text.slice(0, 1800).match(pattern);
-      if (match) {
-        const token = String(match[1]).toUpperCase();
-        tabs.push({
-          pageIndex,
-          label: `TAB ${token}`,
-          detectedNumber: /^\d+$/.test(token) ? Number(token) : null,
-        });
-      }
+      const candidate = extractLikelyTabDividerCandidate(content);
+      if (candidate) tabCandidates.push({ pageIndex, ...candidate });
     }
 
+    const tabs = dedupePhysicalTabCandidates(tabCandidates);
     if (!tabs.length) throw new Error('No TAB divider pages were detected. Use Split PDF / Build Binder for this document, or verify that the tab labels contain extractable text.');
 
-    tabs.sort((a, b) => a.pageIndex - b.pageIndex);
-    insertState.sourceTabs = tabs.map((tab, index) => ({ ...tab, position: index + 1 }));
+    insertState.sourceTabs = canonicalizePositionalTabs(tabs);
     insertState.frontMatterPageIndexes = Array.from({ length: tabs[0].pageIndex }, (_, index) => index);
     insertState.sourceSections = tabs.map((tab, index) => {
       const nextTab = tabs[index + 1];
@@ -4365,10 +4508,7 @@ async function buildInsertedBinder() {
       }
 
       if (els.insertCreateBookmarks.checked) {
-        const title = tabAsset.kind === 'extra'
-          ? (tabAsset.extraTab.bookmarkTitle || `TAB ${position}`)
-          : (tabAsset.sourceTab.label || `TAB ${position}`);
-        bookmarks.push({ title, pageIndex: tabPageIndex });
+        bookmarks.push({ title: `TAB ${position}`, pageIndex: tabPageIndex });
       }
 
       const contentPageIndex = output.getPageCount();
@@ -4469,27 +4609,18 @@ async function loadSyncBinder(file) {
     const pdf = await loadingTask.promise;
     syncState.pageCount = pdf.numPages;
 
-    const pattern = /\bTAB\s*(?:NO\.?\s*)?[:#\-–—]?\s*([A-Z]|\d{1,3})\b/i;
-    const tabs = [];
+    const tabCandidates = [];
     for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
       setSyncStatus(`Analyzing old binder page ${pageIndex + 1} of ${pdf.numPages}…`);
       const page = await pdf.getPage(pageIndex + 1);
       const content = await page.getTextContent();
-      const text = content.items.map((item) => item.str).join(' ').replace(/\s+/g, ' ').trim();
-      const match = text.slice(0, 1800).match(pattern);
-      if (match) {
-        const token = String(match[1]).toUpperCase();
-        tabs.push({
-          pageIndex,
-          label: `TAB ${token}`,
-          detectedNumber: /^\d+$/.test(token) ? Number(token) : null,
-        });
-      }
+      const candidate = extractLikelyTabDividerCandidate(content);
+      if (candidate) tabCandidates.push({ pageIndex, ...candidate });
     }
+    const tabs = dedupePhysicalTabCandidates(tabCandidates);
     if (!tabs.length) throw new Error('No TAB divider pages were detected in the old binder.');
 
-    tabs.sort((a, b) => a.pageIndex - b.pageIndex);
-    syncState.sourceTabs = tabs.map((tab, index) => ({ ...tab, position: index + 1 }));
+    syncState.sourceTabs = canonicalizePositionalTabs(tabs);
     syncState.frontMatterPageIndexes = Array.from({ length: tabs[0].pageIndex }, (_, index) => index);
     syncState.sourceSections = tabs.map((tab, index) => {
       const nextTab = tabs[index + 1];
@@ -5072,10 +5203,7 @@ async function buildSyncedBinder() {
       }
 
       if (els.syncCreateBookmarks.checked) {
-        const title = tabAsset.kind === 'extra'
-          ? (tabAsset.extraTab.bookmarkTitle || `TAB ${position}`)
-          : (tabAsset.sourceTab.label || `TAB ${position}`);
-        bookmarks.push({ title, pageIndex: tabPageIndex });
+        bookmarks.push({ title: `TAB ${position}`, pageIndex: tabPageIndex });
       }
 
       contentTargets[position - 1] = output.getPageCount();
@@ -5157,29 +5285,20 @@ async function loadReorderBinder(file) {
     const pdf = await loadingTask.promise;
     reorderState.pageCount = pdf.numPages;
 
-    const pattern = /\bTAB\s*(?:NO\.?\s*)?[:#\-–—]?\s*([A-Z]|\d{1,3})\b/i;
-    const tabs = [];
+    const tabCandidates = [];
 
     for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
       setReorderStatus(`Analyzing page ${pageIndex + 1} of ${pdf.numPages}…`);
       const page = await pdf.getPage(pageIndex + 1);
       const content = await page.getTextContent();
-      const text = content.items.map((item) => item.str).join(' ').replace(/\s+/g, ' ').trim();
-      const match = text.slice(0, 1800).match(pattern);
-      if (match) {
-        const token = String(match[1]).toUpperCase();
-        tabs.push({
-          pageIndex,
-          label: `TAB ${token}`,
-          detectedNumber: /^\d+$/.test(token) ? Number(token) : null,
-        });
-      }
+      const candidate = extractLikelyTabDividerCandidate(content);
+      if (candidate) tabCandidates.push({ pageIndex, ...candidate });
     }
 
+    const tabs = dedupePhysicalTabCandidates(tabCandidates);
     if (!tabs.length) throw new Error('No TAB divider pages were detected. Use Split PDF / Build Binder for this document, or verify that the tab labels contain extractable text.');
 
-    tabs.sort((a, b) => a.pageIndex - b.pageIndex);
-    reorderState.sourceTabs = tabs.map((tab, index) => ({ ...tab, position: index + 1 }));
+    reorderState.sourceTabs = canonicalizePositionalTabs(tabs);
     reorderState.frontMatterPageIndexes = Array.from({ length: tabs[0].pageIndex }, (_, index) => index);
     reorderState.sourceSections = tabs.map((tab, index) => {
       const nextTab = tabs[index + 1];
@@ -5668,7 +5787,7 @@ async function buildReorderedBinder() {
       await appendSourcePageIndexes(output, source, [sourceTab.pageIndex]);
 
       if (els.reorderCreateBookmarks.checked) {
-        bookmarks.push({ title: sourceTab.label || `TAB ${position}`, pageIndex: tabPageIndex });
+        bookmarks.push({ title: `TAB ${position}`, pageIndex: tabPageIndex });
       }
 
       const contentPageIndex = output.getPageCount();
@@ -5766,28 +5885,19 @@ async function loadVolumesBinder(file) {
     loadingTask = pdfjsLib.getDocument({ data: volumesState.bytes.slice() });
     const pdf = await loadingTask.promise;
     volumesState.pageCount = pdf.numPages;
-    const pattern = /\bTAB\s*(?:NO\.?\s*)?[:#\-–—]?\s*([A-Z]|\d{1,3})\b/i;
-    const tabs = [];
+    const tabCandidates = [];
 
     for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
       setVolumesStatus(`Analyzing page ${pageIndex + 1} of ${pdf.numPages}…`);
       const page = await pdf.getPage(pageIndex + 1);
       const content = await page.getTextContent();
-      const text = content.items.map((item) => item.str).join(' ').replace(/\s+/g, ' ').trim();
-      const match = text.slice(0, 1800).match(pattern);
-      if (match) {
-        const token = String(match[1]).toUpperCase();
-        tabs.push({
-          pageIndex,
-          label: `TAB ${token}`,
-          detectedNumber: /^\d+$/.test(token) ? Number(token) : null,
-        });
-      }
+      const candidate = extractLikelyTabDividerCandidate(content);
+      if (candidate) tabCandidates.push({ pageIndex, ...candidate });
     }
 
+    const tabs = dedupePhysicalTabCandidates(tabCandidates);
     if (tabs.length < 2) throw new Error('At least two TAB divider pages are required to split a binder into two volumes.');
-    tabs.sort((a, b) => a.pageIndex - b.pageIndex);
-    volumesState.sourceTabs = tabs.map((tab, index) => ({ ...tab, position: index + 1 }));
+    volumesState.sourceTabs = canonicalizePositionalTabs(tabs);
     volumesState.frontMatterPageIndexes = Array.from({ length: tabs[0].pageIndex }, (_, index) => index);
     volumesState.sourceSections = tabs.map((tab, index) => {
       const nextTab = tabs[index + 1];
@@ -6046,7 +6156,7 @@ async function buildSingleVolume(source, volumeNumber) {
     const section = volumesState.sourceSections[idx];
     const tabOutputIndex = output.getPageCount();
     await appendSourcePageIndexes(output, source, [tab.pageIndex]);
-    if (els.volumesCreateBookmarks.checked) bookmarks.push({ title: tab.label || `TAB ${position}`, pageIndex: tabOutputIndex });
+    if (els.volumesCreateBookmarks.checked) bookmarks.push({ title: `TAB ${position}`, pageIndex: tabOutputIndex });
     const contentOutputIndex = output.getPageCount();
     contentTargets.set(position, contentOutputIndex);
     await appendSourcePageIndexes(output, source, section.pageIndexes);

@@ -1,5 +1,23 @@
-# PDF Binder Tool — browser-only MVP v0.15.0
+# PDF Binder Tool — browser-only MVP v0.15.2
 
+
+
+
+## v0.15.2 — Positional TAB detection hardening
+
+- Fixes occasional Insert/Reorder/Sync/Volumes position drift caused by ordinary content pages that merely mention text such as `TAB 26` being mistaken for physical divider pages.
+- Physical TAB detection now favors sparse pages dominated by a TAB label and deduplicates competing candidates for the same printed tab number.
+- Handles OCR/text-layer digit fragmentation such as `TAB 3 4` as printed `TAB 34` (similarly for other multi-digit tab numbers).
+- Existing-binder editing workflows now generate TAB bookmark titles from the final positional number (`TAB 34`) rather than trusting an OCR-derived label that may have been truncated.
+- The actual PDF tab pages and document content are still copied unchanged; this only hardens structural detection and generated navigation labels.
+
+## v0.15.1 — Manual mapping preview fix
+
+- Fixes the manual-index mapper opening with a black/empty preview on some PDFs by explicitly rendering against a white PDF-page background.
+- Resolves the mapper's PDF source explicitly for both separately supplied/replacement indexes and indexes embedded in an existing binder.
+- Validates embedded-binder page references before rendering and reports a visible preview error instead of leaving an unexplained black canvas.
+- Keeps **Draw link region** available when the index renders successfully even if zero automatic regions are detected.
+- Existing automatic mappings and raw-link reuse behavior are unchanged.
 
 ## v0.15.0 — Split a completed binder into two volumes
 
