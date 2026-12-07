@@ -5,6 +5,7 @@ import { PDFArray, PDFDocument, PDFHexString, PDFName } from 'pdf-lib';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { parsePrepFilename, readPrepWorkbook, createBinderManifest, buildPrepWorkbook } from './manifest-engine.js';
+import { recoverInsertRecord, compareInsertIndex, createInsertRevision, proposeChronologicalInsert, planInsertOperations } from './insert-manifest.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
@@ -100,6 +101,14 @@ const els = {
   buildBody: document.querySelector('#build-body'),
   exportBuildXlsx: document.querySelector('#export-build-xlsx'),
 
+  insertPrepIndex: document.querySelector('#insert-prep-index'),
+  clearInsertPrep: document.querySelector('#clear-insert-prep'),
+  exportInsertPrep: document.querySelector('#export-insert-prep'),
+  insertPrepSummary: document.querySelector('#insert-prep-summary'),
+  insertPrepIssues: document.querySelector('#insert-prep-issues'),
+  allowInsertMismatch: document.querySelector('#allow-insert-mismatch'),
+  chronologicalInsert: document.querySelector('#chronological-insert'),
+  insertPackage: document.querySelector('#insert-package'),
   insertBinder: document.querySelector('#insert-binder'),
   insertFiles: document.querySelector('#insert-files'),
   insertTabs: document.querySelector('#insert-tabs'),
@@ -221,6 +230,7 @@ const buildState = {
 };
 
 const insertState = {
+  prepIndex: null, prepLoading: false, prepError: null, prepToken: 0, issueSignature: null, building: false, tabsLoading: false,
   file: null,
   bytes: null,
   pageCount: 0,
@@ -453,8 +463,9 @@ els.insertFiles.addEventListener('change', (event) => {
   event.target.value = '';
 });
 els.insertTabs.addEventListener('change', async (event) => {
-  await addInsertExtraTabs([...event.target.files]);
-  event.target.value = '';
+  if(insertState.tabsLoading||insertState.building)return;
+  insertState.tabsLoading=true;renderInsertWorkspace();
+  try {await addInsertExtraTabs([...event.target.files]);} finally {insertState.tabsLoading=false;event.target.value='';renderInsertWorkspace();}
 });
 els.clearInsertTabs.addEventListener('click', () => {
   insertState.extraTabs = [];
@@ -475,6 +486,15 @@ els.clearInsertIndex.addEventListener('click', () => {
 els.insertCreateBookmarks.addEventListener('change', renderInsertWorkspace);
 els.insertRefreshIndexLinks.addEventListener('change', renderInsertWorkspace);
 els.insertDownload.addEventListener('click', buildInsertedBinder);
+els.insertPrepIndex.addEventListener('change', importInsertPrep);
+els.clearInsertPrep.addEventListener('click', () => {
+  insertState.prepToken++; insertState.prepIndex=null; insertState.prepError=null; insertState.prepLoading=false;
+  els.allowInsertMismatch.checked=false; renderInsertWorkspace();
+});
+els.allowInsertMismatch.addEventListener('change', renderInsertWorkspace);
+els.chronologicalInsert.addEventListener('click', applyChronologicalInsert);
+els.exportInsertPrep.addEventListener('click', exportInsertPrepDraft);
+els.insertPackage.addEventListener('change', () => {els.insertDownload.textContent=els.insertPackage.checked?'Build revision ZIP':'Build PDF + prepIndex';});
 
 els.reorderBinder.addEventListener('change', async (event) => {
   const [file] = event.target.files;
@@ -2873,7 +2893,9 @@ function parseIndexRowNumber(value) {
 
 function looksLikeIndexDate(value) {
   const text = String(value || '').trim();
-  return /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(text)
+  return /^\d{1,2}\/\d{4}$/.test(text)
+    || /^undated$/i.test(text)
+    || /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(text)
     || /^\d{4}\s*[-–]\s*\d{4}$/.test(text)
     || /^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/.test(text);
 }
@@ -4181,7 +4203,7 @@ function exportCurrentPrepIndex() {
   } catch(error) { setBuildStatus(`Could not export prepIndex: ${friendlyError(error)}`,'error'); }
 }
 function auditCsv(changes) {
-  const keys=['at','operation','filename','documentId','previousPosition','newPosition','previousDescription','newDescription','previousDate','newDate'];
+  const keys=['at','operation','filename','documentId','previousPosition','newPosition','previousDescription','newDescription','previousDate','newDate','previousFilename','previousDocumentId'];
   const cell=v=>{let t=String(v??'');if(/^[=+@\-\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
   return [keys.join(','),...changes.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\r\n');
 }
@@ -4350,11 +4372,14 @@ function exportBuildXlsx() {
 // ---------------------------------------------------------------------------
 
 async function loadInsertBinder(file) {
+  if(insertState.analyzing || insertState.replacementIndexLoading || insertState.tabsLoading || insertState.building)return;
   if (!isPdfFile(file)) {
     setInsertStatus('The existing binder must be a PDF file.', 'error');
     return;
   }
 
+  insertState.prepToken++; insertState.prepIndex=null; insertState.prepError=null; insertState.prepLoading=false; insertState.issueSignature=null;
+  els.allowInsertMismatch.checked=false;
   insertState.file = file;
   insertState.bytes = null;
   insertState.pageCount = 0;
@@ -4403,6 +4428,7 @@ async function loadInsertBinder(file) {
         : [];
       return {
         originalPosition: index + 1,
+        documentId: makeId(),
         tabPageIndex: tab.pageIndex,
         tabLabel: tab.label,
         pageIndexes,
@@ -4435,6 +4461,7 @@ async function loadInsertBinder(file) {
 }
 
 async function loadInsertReplacementIndex(file) {
+  if(insertState.analyzing || insertState.replacementIndexLoading || insertState.building)return;
   if (!isPdfFile(file)) {
     setInsertStatus('The replacement index must be a PDF file.', 'error');
     return;
@@ -4512,7 +4539,9 @@ function addInsertOperations(files) {
     insertState.operations.push({
       id: makeId(),
       file,
-      description: humanizeFilename(file.name),
+      description: parsePrepFilename(file.name).description,
+      date: parsePrepFilename(file.name).display,
+      manualSort: '',
       action: 'insert',
       position: Math.max(1, baseCount + insertionCount),
     });
@@ -4561,77 +4590,103 @@ function sortInsertExtraTabs() {
   });
 }
 
-function getInsertIndexDescription(position) {
-  const matches = insertState.indexRows.filter((row) => row.number === position);
-  return matches.length === 1 ? matches[0].description : '';
+function insertDescriptionKey(value) {
+  return String(value??'').normalize('NFKC').replace(/[–—−]/g,'-').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/\s+/g,' ').trim().toLowerCase();
 }
-
-function getInsertPlan() {
-  const baseItems = insertState.sourceSections.map((section) => ({
-    kind: 'existing',
-    originalPosition: section.originalPosition,
-    sourceSection: section,
-    description: getInsertIndexDescription(section.originalPosition) || `Existing ${section.tabLabel} content`,
-    change: '',
-  }));
-
-  const issues = [];
-  const operations = insertState.operations.map((operation) => ({
-    ...operation,
-    position: Number.parseInt(String(operation.position), 10),
-  }));
-  const inserts = operations.filter((operation) => operation.action === 'insert');
-  const replacements = operations.filter((operation) => operation.action === 'replace');
-  const finalCount = baseItems.length + inserts.length;
-
-  const targetGroups = new Map();
-  operations.forEach((operation) => {
-    if (!Number.isInteger(operation.position)) {
-      issues.push(`${operation.file.name}: enter a valid final position.`);
-      return;
-    }
-    if (!targetGroups.has(operation.position)) targetGroups.set(operation.position, []);
-    targetGroups.get(operation.position).push(operation);
+function insertDateKey(value) {
+  const v=insertDescriptionKey(value); const month=v.match(/^(\d{1,2})\/(\d{4})$/);
+  return month?`${month[1].padStart(2,'0')}/${month[2]}`:canonicalBuildMatchDate(v)||v.replace(/\s*-\s*/g,'-');
+}
+function getInsertBaseItems() {
+  const imported=insertState.prepIndex?.sections;
+  return insertState.sourceSections.map((section,i)=>{
+    const matches=insertState.indexRows.filter(row=>row.number===section.originalPosition);
+    const record=imported?.length===insertState.sourceSections.length?{...imported[i],documentId:imported[i].documentId||section.documentId}:recoverInsertRecord(section,matches.length===1?matches[0]:null);
+    return {kind:'existing',originalPosition:section.originalPosition,sourceSection:section,record,description:record.description,change:''};
   });
-  targetGroups.forEach((group, position) => {
-    if (group.length > 1) issues.push(`Final position ${position} is assigned to more than one new PDF.`);
-  });
-
-  inserts.forEach((operation) => {
-    if (!Number.isInteger(operation.position) || operation.position < 1 || operation.position > finalCount) {
-      issues.push(`${operation.file.name}: Insert & shift position must be between 1 and ${Math.max(1, finalCount)}.`);
-    }
-  });
-  replacements.forEach((operation) => {
-    if (!Number.isInteger(operation.position) || operation.position < 1 || operation.position > finalCount) {
-      issues.push(`${operation.file.name}: Replace position must be between 1 and ${Math.max(1, finalCount)}.`);
-    }
-  });
-
-  const items = [...baseItems];
-  if (!issues.length) {
-    [...inserts].sort((a, b) => a.position - b.position).forEach((operation) => {
-      items.splice(operation.position - 1, 0, {
-        kind: 'new',
-        operation,
-        description: operation.description || humanizeFilename(operation.file.name),
-        change: 'insert',
-      });
-    });
-
-    [...replacements].sort((a, b) => a.position - b.position).forEach((operation) => {
-      const replaced = items[operation.position - 1];
-      items[operation.position - 1] = {
-        kind: 'new',
-        operation,
-        description: operation.description || humanizeFilename(operation.file.name),
-        change: 'replace',
-        replaced,
-      };
-    });
+}
+async function importInsertPrep(event) {
+  const [file]=event.target.files; event.target.value='';
+  if(!file || !insertState.file || insertState.analyzing || insertState.building) return;
+  const token=++insertState.prepToken;
+  insertState.prepLoading=true;insertState.prepIndex=null;insertState.prepError=null;els.allowInsertMismatch.checked=false;renderInsertWorkspace();
+  try {const workbook=await readPrepIndexFile(file);if(token!==insertState.prepToken)return;insertState.prepIndex=workbook;}
+  catch(error){if(token===insertState.prepToken)insertState.prepError=friendlyError(error);}
+  finally {if(token===insertState.prepToken){insertState.prepLoading=false;renderInsertWorkspace();}}
+}
+function getInsertSourceCheck() {
+  const prior=insertState.prepIndex?.sections;
+  const hard=[],issues=[];
+  if(insertState.prepLoading)hard.push('prepIndex is loading.');
+  if(insertState.prepError)hard.push(`Could not import prepIndex: ${insertState.prepError}. Clear or replace it.`);
+  if(prior) {
+    if(prior.length!==insertState.sourceSections.length) hard.push(`Existing prepIndex has ${prior.length} records; binder has ${insertState.sourceSections.length} detected positions. Import the workbook for the ORIGINAL binder.`);
+    else if(validateSequentialIndexRows(insertState.indexRows,prior.length).ok) {
+      const mismatches=compareInsertIndex(prior,insertState.indexRows,insertDescriptionKey,insertDateKey);
+      if(mismatches.length) {
+        hard.push('Original binder index and imported prepIndex disagree. Correct or clear the source workbook before assigning records by position.');
+        issues.push(...mismatches.map(x=>({...x,check:`Original ${x.check.toLowerCase()}`})));
+      }
+    } else issues.push({check:'Original index unverified',position:'',expected:'Original binder rows match prepIndex',actual:'Original index could not be parsed as sequential rows; confirm this is the correct workbook.'});
+  } else if(insertState.sourceSections.length) {
+    if(!validateSequentialIndexRows(insertState.indexRows,insertState.sourceSections.length).ok) issues.push({check:'Original metadata incomplete',position:'',expected:'Original prepIndex or complete numbered index',actual:'No reliable full index detected; recovered names/metadata require review.'});
   }
-
-  return { items, operations, inserts, replacements, finalCount, issues };
+  return {hard,issues};
+}
+function makeInsertManifest(plan,state='draft',validation={}) {
+  const prior=getInsertBaseItems().map(b=>b.record);
+  return createInsertRevision(plan.items,prior,{state,source:insertState.prepIndex?.sourceFile||'',binderFilename:sanitizePdfFilename(els.insertOutputName.value||'Edited Binder.pdf'),validation,
+    tabNames:plan.items.map((_,i)=>{const a=getTabAssetForInsertPosition(i+1);return a.kind==='extra'?a.extraTab.file.name:a.kind==='source'?(prior[i]?.tabFilename||''):'';})});
+}
+function getInsertPreparation(plan) {
+  const source=getInsertSourceCheck();
+  const issues=[...source.issues];
+  if(!insertState.sourceSections.length || plan.issues.length || source.hard.length) return {source,issues,manifest:null,indexPresent:false,indexChecked:false,indexMatches:null};
+  const manifest=makeInsertManifest(plan);
+  for(const r of manifest.sections)if(/^REVIEW/i.test(r.status))issues.push({check:'prepIndex review',position:r.order,expected:'Resolved metadata',actual:r.status+' — '+r.filename});
+  const rows=getInsertActiveIndexRows();
+  const indexPresent=!!insertState.replacementIndexFile||!!insertState.frontMatterPageIndexes.length;
+  const indexChecked=indexPresent&&!insertState.replacementIndexLoading;
+  const mismatches=indexChecked?compareInsertIndex(manifest.sections,rows,insertDescriptionKey,insertDateKey):[];
+  issues.push(...mismatches);
+  return {source,issues,manifest,indexPresent,indexChecked,indexMatches:indexChecked?mismatches.length===0:null};
+}
+function applyChronologicalInsert() {
+  try {
+    const source=getInsertSourceCheck(); if(source.hard.length)throw new Error(source.hard[0]);
+    const proposed=proposeChronologicalInsert(getInsertBaseItems(),insertState.operations);
+    proposed.forEach(p=>{insertState.operations.find(o=>o.id===p.id).position=p.position;});
+    els.allowInsertMismatch.checked=false;renderInsertWorkspace();
+    setInsertStatus('Chronological positions proposed. Review the final order, export the draft prepIndex and replace the index PDF as needed.','success');
+  } catch(error){setInsertStatus(friendlyError(error),'error');}
+}
+function exportInsertPrepDraft() {
+  try {
+    const plan=getInsertPlan(), prep=getInsertPreparation(plan);
+    if(!prep.manifest || !insertState.operations.length)throw new Error('Resolve source and position errors first.');
+    const manifest=prep.manifest;
+    manifest.validation={issues:prep.issues,override:false,indexPresent:prep.indexPresent,indexChecked:prep.indexChecked,indexMatches:prep.indexMatches,prepIndexImported:!!insertState.prepIndex};
+    downloadBlob(new Blob([prepWorkbookBytes(manifest)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),`${stripExtension(manifest.binderFilename)} - prepIndex draft.xlsx`);
+    setInsertStatus('Draft exported. Copy Index Output B:C into Word and load the revised index PDF. Do not reimport the draft as the original binder workbook.','success');
+  }catch(error){setInsertStatus(`Could not export prepIndex: ${friendlyError(error)}`,'error');}
+}
+function renderInsertPreparation(plan,prep) {
+  const loaded=!!insertState.sourceSections.length&&!insertState.analyzing&&!insertState.error;
+  els.insertPrepIndex.disabled=!loaded||insertState.prepLoading||insertState.building;
+  els.clearInsertPrep.disabled=(!insertState.prepIndex&&!insertState.prepError&&!insertState.prepLoading)||insertState.building;
+  els.exportInsertPrep.disabled=!loaded||!prep.manifest||!insertState.operations.length||insertState.building;
+  els.chronologicalInsert.disabled=!loaded||!!prep.source.hard.length||!insertState.operations.length||insertState.building;
+  const sig=JSON.stringify([prep.source.hard,prep.issues,plan.items.map(i=>i.kind==='existing'?i.record.filename:[i.operation.id,i.operation.position,i.operation.action,i.operation.description,i.operation.date,i.operation.manualSort]),insertState.replacementIndexFile?.name,insertState.replacementIndexFile?.lastModified]);
+  if(sig!==insertState.issueSignature){els.allowInsertMismatch.checked=false;insertState.issueSignature=sig;}
+  els.allowInsertMismatch.disabled=!loaded||!prep.issues.length||!!prep.source.hard.length||insertState.building;
+  const recovered=prep.manifest?.sections.filter(r=>r.sourceKind==='recovered').length||0;
+  const source=insertState.prepIndex?`${insertState.prepIndex.sourceFile} — positional metadata`:loaded?'No original prepIndex; recovered names are placeholders, not actual source filenames.':'No binder loaded.';
+  const index=prep.indexChecked?(prep.indexMatches?'Final index matches proposed metadata.':'Final index differs from proposed metadata; upload the revised PDF.'):'Final index not checked.';
+  els.insertPrepSummary.textContent=[source,recovered?`${recovered} original filename(s) unknown.`:'',...prep.source.hard,loaded?index:''].filter(Boolean).join(' ');
+  els.insertPrepIssues.innerHTML=prep.issues.length?prep.issues.map(i=>`<tr><td>${escapeHtml(String(i.check))}</td><td>${escapeHtml(String(i.position??''))}</td><td>${escapeHtml(String(i.expected??''))}</td><td>${escapeHtml(String(i.actual??''))}</td></tr>`).join(''):'<tr><td colspan="4" class="empty-cell">No unresolved preparation issues detected.</td></tr>';
+}
+function getInsertPlan() {
+  return planInsertOperations(getInsertBaseItems(),insertState.operations);
 }
 
 function getExtraTabForPosition(position) {
@@ -4649,11 +4704,17 @@ function getTabAssetForInsertPosition(position) {
   return { kind: 'missing', label: `TAB ${position}` };
 }
 
-function validateInsertPlan(plan = getInsertPlan()) {
+function validateInsertPlan(plan = getInsertPlan(), prep = getInsertPreparation(plan)) {
   const errors = [...plan.issues];
   const warnings = [];
+  errors.push(...prep.source.hard);
+  if(prep.manifest?.sections.some(r=>r.status==='REVIEW: DUPLICATE FILENAME')) errors.push('Duplicate final filenames cannot be exported as a reusable manifest. Rename the new PDF or replace the existing record.');
+  if(prep.issues.length && !els.allowInsertMismatch.checked) errors.push('Preparation check has unresolved issues. Update the index/metadata or explicitly allow the mismatch.');
+  if(prep.issues.length && els.allowInsertMismatch.checked) warnings.push('Metadata/index mismatch override enabled; review the exported validation report.');
+  if(insertState.sourceSections.some(section=>!section.pageIndexes.length))errors.push('A detected source tab has no content pages. Verify binder structure before inserting.');
 
   if (insertState.analyzing) errors.push('Binder analysis is still running.');
+  if (insertState.tabsLoading) errors.push('Extra tab analysis is still running.');
   if (insertState.error) errors.push(insertState.error);
   if (!insertState.file) errors.push('Open an existing binder.');
   if (insertState.file && !insertState.sourceTabs.length && !insertState.analyzing) errors.push('No positional TAB pages were detected.');
@@ -4688,7 +4749,7 @@ function validateInsertPlan(plan = getInsertPlan()) {
     warnings.push('Index links can be refreshed, but replacement documents may make the visible index description/date stale. Review the index text before final use.');
   }
 
-  return { ok: errors.length === 0, errors, warnings, indexCheck };
+  return { ok: errors.length === 0, errors, warnings, indexCheck, prep };
 }
 
 function getInsertIndexLinkState(finalCount) {
@@ -4708,7 +4769,7 @@ function getInsertIndexLinkState(finalCount) {
 }
 
 function renderInsertIndexPanel(plan = getInsertPlan(), validation = validateInsertPlan(plan)) {
-  els.clearInsertIndex.disabled = !insertState.replacementIndexFile;
+  els.clearInsertIndex.disabled = !insertState.replacementIndexFile || insertState.replacementIndexLoading;
   els.manualInsertIndex.disabled = insertState.analyzing || insertState.replacementIndexLoading || !insertState.file || (!(insertState.replacementIndexFile) && !insertState.frontMatterPageIndexes.length);
 
   if (insertState.replacementIndexLoading) {
@@ -4748,6 +4809,10 @@ function renderInsertIndexPanel(plan = getInsertPlan(), validation = validateIns
     els.insertIndexSummary.className = 'index-detection-summary';
   }
 
+  if(validation.prep.indexChecked && !validation.prep.indexMatches) {
+    els.insertIndexSummary.className='index-detection-summary error';
+    els.insertIndexSummary.textContent+=' Metadata mismatch; automatic links will not be refreshed.';
+  }
   const rows = getInsertActiveIndexLinks();
   if (!rows.length) {
     els.insertIndexBody.innerHTML = '<tr><td colspan="5" class="empty-cell">No usable automatic rows detected. Use Manual mapping to draw or assign atypical index entries.</td></tr>';
@@ -4767,15 +4832,19 @@ function renderInsertIndexPanel(plan = getInsertPlan(), validation = validateIns
       <td>${row.pageIndex + 1}</td>
       <td>${escapeHtml(row.description || '')}</td>
       <td>${escapeHtml(row.date || '')}</td>
-      <td class="${item ? 'index-destination' : 'index-destination missing'}">${escapeHtml(destination)}</td>
+      <td class="${item && (validation.prep.indexMatches || validation.indexCheck.manual) ? 'index-destination' : 'index-destination missing'}">${escapeHtml(destination)}${validation.prep.indexChecked&&!validation.prep.indexMatches&&!validation.indexCheck.manual?' (not verified)':''}</td>
     `;
     els.insertIndexBody.append(tr);
   });
 }
 
 function renderInsertWorkspace() {
-  els.clearInsertTabs.disabled = insertState.extraTabs.length === 0;
-  els.clearInsertIndex.disabled = !insertState.replacementIndexFile;
+  els.insertBinder.disabled=insertState.analyzing||insertState.replacementIndexLoading||insertState.tabsLoading||insertState.building;
+  els.insertIndex.disabled=insertState.analyzing||insertState.replacementIndexLoading||insertState.building;
+  els.insertFiles.disabled=insertState.analyzing||insertState.building;
+  els.insertTabs.disabled=insertState.tabsLoading||insertState.building;
+  els.clearInsertTabs.disabled = insertState.extraTabs.length === 0 || insertState.tabsLoading;
+  els.clearInsertIndex.disabled = !insertState.replacementIndexFile || insertState.replacementIndexLoading;
 
   if (!insertState.file) {
     els.insertAnalysisSummary.textContent = 'No binder loaded.';
@@ -4809,13 +4878,15 @@ function renderInsertWorkspace() {
 
   renderInsertOperationsTable();
   const plan = getInsertPlan();
-  const validation = validateInsertPlan(plan);
+  const prep = getInsertPreparation(plan);
+  renderInsertPreparation(plan,prep);
+  const validation = validateInsertPlan(plan,prep);
   renderInsertIndexPanel(plan, validation);
-  renderInsertPreviewTable(plan);
+  renderInsertPreviewTable(plan,prep.manifest);
 
-  els.insertRefreshIndexLinks.disabled = !validation.indexCheck.canRefresh || insertState.replacementIndexLoading;
-  const refreshWillRun = validation.indexCheck.canRefresh && els.insertRefreshIndexLinks.checked;
-  els.insertDownload.disabled = !validation.ok;
+  els.insertRefreshIndexLinks.disabled = !validation.indexCheck.canRefresh || insertState.replacementIndexLoading || !(prep.indexMatches || validation.indexCheck.manual);
+  const refreshWillRun = validation.indexCheck.canRefresh && els.insertRefreshIndexLinks.checked && (prep.indexMatches || validateManualActiveLinks('insert',plan.items.length)?.canRefresh);
+  els.insertDownload.disabled = !validation.ok || insertState.building;
 
   if (insertState.analyzing) return;
   if (!insertState.file) {
@@ -4848,7 +4919,7 @@ function renderInsertWorkspace() {
 
 function renderInsertOperationsTable() {
   if (!insertState.operations.length) {
-    els.insertOperationsBody.innerHTML = '<tr><td colspan="5" class="empty-cell">Add one or more PDFs to create insertion/replacement operations.</td></tr>';
+    els.insertOperationsBody.innerHTML = '<tr><td colspan="7" class="empty-cell">Add one or more PDFs to create insertion/replacement operations.</td></tr>';
     return;
   }
 
@@ -4859,6 +4930,8 @@ function renderInsertOperationsTable() {
     tr.innerHTML = `
       <td><strong>${escapeHtml(operation.file.name)}</strong><span class="tab-bookmark">${formatBytes(operation.file.size)}</span></td>
       <td><input data-action="description" value="${escapeAttr(operation.description)}" /></td>
+      <td><input data-action="date" value="${escapeAttr(operation.date)}" /></td>
+      <td><input data-action="sort-date" placeholder="Optional" value="${escapeAttr(operation.manualSort)}" /></td>
       <td><input class="insert-position-input" data-action="position" type="number" min="1" max="${Math.max(1, potentialFinalCount)}" value="${escapeAttr(operation.position)}" /></td>
       <td>
         <select data-action="operation">
@@ -4872,8 +4945,10 @@ function renderInsertOperationsTable() {
       operation.description = event.target.value;
       renderInsertWorkspace();
     });
+    tr.querySelector('[data-action="date"]').addEventListener('change', event=>{operation.date=event.target.value.trim();renderInsertWorkspace();});
+    tr.querySelector('[data-action="sort-date"]').addEventListener('change', event=>{operation.manualSort=event.target.value.trim();renderInsertWorkspace();});
     tr.querySelector('[data-action="position"]').addEventListener('change', (event) => {
-      operation.position = Number.parseInt(event.target.value, 10);
+      operation.position = event.target.value.trim() ? Number(event.target.value) : NaN;
       renderInsertWorkspace();
     });
     tr.querySelector('[data-action="operation"]').addEventListener('change', (event) => {
@@ -4890,13 +4965,13 @@ function renderInsertOperationsTable() {
   });
 }
 
-function renderInsertPreviewTable(plan = getInsertPlan()) {
+function renderInsertPreviewTable(plan = getInsertPlan(), manifest = null) {
   if (!insertState.sourceSections.length) {
-    els.insertPreviewBody.innerHTML = '<tr><td colspan="4" class="empty-cell">Open a binder to preview its existing positions.</td></tr>';
+    els.insertPreviewBody.innerHTML = '<tr><td colspan="5" class="empty-cell">Open a binder to preview its existing positions.</td></tr>';
     return;
   }
   if (plan.issues.length) {
-    els.insertPreviewBody.innerHTML = `<tr><td colspan="4" class="empty-cell">${escapeHtml(plan.issues[0])}</td></tr>`;
+    els.insertPreviewBody.innerHTML = `<tr><td colspan="5" class="empty-cell">${escapeHtml(plan.issues[0])}</td></tr>`;
     return;
   }
 
@@ -4921,7 +4996,7 @@ function renderInsertPreviewTable(plan = getInsertPlan()) {
         ? `NEW — replaces final position ${position}`
         : `NEW — inserted at ${position}`;
     const contentText = item.kind === 'existing'
-      ? item.description
+      ? `${item.description} (${item.record.filename})`
       : `${item.description} (${item.operation.file.name})`;
     const tr = document.createElement('tr');
     if (item.kind === 'new') tr.classList.add(item.change === 'replace' ? 'insert-row-replace' : 'insert-row-new');
@@ -4929,6 +5004,7 @@ function renderInsertPreviewTable(plan = getInsertPlan()) {
       <td><strong>${position}</strong></td>
       <td class="${asset.kind === 'missing' || asset.duplicate ? 'tab-missing' : ''}">${escapeHtml(tabText)}</td>
       <td>${escapeHtml(contentText)}</td>
+      <td>${escapeHtml(manifest?.sections[index]?.date ?? (item.kind==='existing'?item.record.date:item.operation.date))}</td>
       <td>${escapeHtml(sourceText)}</td>
     `;
     els.insertPreviewBody.append(tr);
@@ -4948,15 +5024,24 @@ async function appendSourcePageIndexes(output, source, pageIndexes, { removeLink
 }
 
 async function buildInsertedBinder() {
+  if(insertState.building)return;
   const plan = getInsertPlan();
+  renderInsertPreparation(plan,getInsertPreparation(plan));
   const validation = validateInsertPlan(plan);
   if (!validation.ok) {
     renderInsertWorkspace();
     return;
   }
 
+  insertState.building=true;
+  els.insertMode.inert=true;
   els.insertDownload.disabled = true;
   try {
+    const prep=validation.prep;
+    const manifest=prep.manifest;
+    manifest.state='built';
+    manifest.validation={override:prep.issues.length>0&&els.allowInsertMismatch.checked,issues:prep.issues,indexPresent:prep.indexPresent,indexChecked:prep.indexChecked,indexMatches:prep.indexMatches,prepIndexImported:!!insertState.prepIndex};
+    const packageZip=els.insertPackage.checked;
     const output = await createOutputPdfDocument();
     const source = await PDFDocument.load(insertState.bytes.slice(), { updateMetadata: false });
     const bookmarks = [];
@@ -5044,12 +5129,14 @@ async function buildInsertedBinder() {
         setInsertStatus(`Adding new content at final position ${position}: ${item.operation.file.name}`);
         await appendPdfToOutput(output, item.operation.file);
       }
+      if(output.getPageCount()<=contentPageIndex)throw new Error(`No content pages copied for position ${position}.`);
+      Object.assign(manifest.sections[i],{tabPage:tabPageIndex+1,tabStartPage:tabPageIndex+1,tabEndPage:contentPageIndex,startPage:contentPageIndex+1,endPage:output.getPageCount(),pageCount:output.getPageCount()-contentPageIndex});
     }
 
     const indexState = getInsertIndexLinkState(plan.items.length);
     const activeIndexRows = getInsertActiveIndexLinks();
     let refreshedLinks = 0;
-    if (indexState.canRefresh && els.insertRefreshIndexLinks.checked) {
+    if (indexState.canRefresh && els.insertRefreshIndexLinks.checked && (prep.indexMatches || validateManualActiveLinks('insert',plan.items.length)?.canRefresh)) {
       const actionWord = insertState.replacementIndexFile ? 'Creating' : 'Refreshing';
       setInsertStatus(`${actionWord} ${activeIndexRows.length} index link${activeIndexRows.length === 1 ? '' : 's'}…`);
       activeIndexRows.forEach((row) => {
@@ -5071,7 +5158,19 @@ async function buildInsertedBinder() {
     setInsertStatus('Saving edited binder…');
     const bytes = await output.save();
     const filename = sanitizePdfFilename(els.insertOutputName.value || 'Edited Binder.pdf');
-    downloadBlob(new Blob([bytes], { type: 'application/pdf' }), filename);
+    manifest.pageCount=output.getPageCount();
+    manifest.indexPageCount=insertState.replacementIndexFile?replacementIndexPageCount:oldIndexPageIndexes.length;
+    manifest.indexLinksCreated=refreshedLinks;
+    const stem=stripExtension(filename), workbook=prepWorkbookBytes(manifest);
+    if(packageZip){
+      setInsertStatus('Packaging edited binder and updated prepIndex…');
+      const zip=new JSZip();zip.file(filename,bytes);zip.file(`${stem} - prepIndex.xlsx`,workbook);
+      zip.file('binder-manifest.json',JSON.stringify(manifest,null,2));zip.file('change-log.csv',auditCsv(manifest.changes));
+      downloadBlob(await zip.generateAsync({type:'blob'}),`${stem} - revision.zip`);
+    }else{
+      downloadBlob(new Blob([bytes],{type:'application/pdf'}),filename);
+      downloadBlob(new Blob([workbook],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),`${stem} - prepIndex.xlsx`);
+    }
 
     const insertCount = plan.inserts.length;
     const replaceCount = plan.replacements.length;
@@ -5091,13 +5190,15 @@ async function buildInsertedBinder() {
         : ' Existing detected index links were removed because they were not safely refreshable.';
     }
 
-    setInsertStatus(`Built ${filename}: ${changeParts.join(', ')}; ${plan.items.length} final position${plan.items.length === 1 ? '' : 's'}.${indexPhrase}`, 'success');
+    setInsertStatus(`Built ${filename}: ${changeParts.join(', ')}; ${plan.items.length} final position${plan.items.length === 1 ? '' : 's'}.${indexPhrase} Updated prepIndex included${packageZip?' in revision ZIP':' as a separate download'}.`, 'success');
   } catch (error) {
     console.error(error);
     setInsertStatus(`Could not build the edited binder: ${friendlyError(error)}`, 'error');
   } finally {
-    const currentValidation = validateInsertPlan(getInsertPlan());
-    els.insertDownload.disabled = !currentValidation.ok;
+    insertState.building=false;els.insertMode.inert=false;
+    const status=els.insertStatus.textContent, statusClass=els.insertStatus.className;
+    renderInsertWorkspace();
+    els.insertStatus.textContent=status;els.insertStatus.className=statusClass;
   }
 }
 

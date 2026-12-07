@@ -1,8 +1,26 @@
-# PDF Binder Tool — browser-only MVP v0.17.0
+# PDF Binder Tool — browser-only MVP v0.18.0
 
 
 
 
+
+## v0.18.0 — Insert Documents manifest lifecycle and compact workspace
+
+The introductory header has been removed. The mode navigation is at the top, and a non-sticky footer displays the current version. All PDF, workbook and ZIP processing stays within the browser; files are not uploaded to a server.
+
+### Insert Documents workflow
+
+1. Open the existing tabbed binder. Import **the original binder's prepIndex** (v2 or v3) under Preparation check. The workbook must have the same number of records as the binder has detected physical tabs. When its original numbered index is readable, the app also checks each description/date against the workbook before assigning metadata by position. An actual source mismatch blocks the operation; an unparseable original index requires explicit confirmation via the mismatch override. Matching index text is not a cryptographic verification of the underlying document bytes.
+2. Add new PDFs. Description and display date are derived from filenames using the prepIndex rules. Edit Description, Display date and the optional exact Sort date override if necessary. Replace and Insert & shift still use **final** positions. For a chronologically arranged binder, choose **Propose chronological positions** to calculate positions for all new Insert & shift operations. Review the proposal. This deliberately preserves the relative order of existing documents and refuses to reorder an existing nonchronological binder, mix automatic insertions with replacements, or guess unresolved dates. Same-date IEPs remain last, excluding IEP NOM; existing equal-priority records precede new ones. Replacements remain manual.
+3. Export **proposed prepIndex** before generating a PDF. Use Index Output B:C to update the Word index, then save the revised index as a PDF. The draft represents the proposed final order, not the original source binder. Do not import this draft into the original-workbook control; make operation edits in the Insert UI and export again if needed. Extra tabs need not be loaded to export the draft.
+4. Load the replacement index and any required additional positional TAB PDFs. The Preparation check compares its numbered description/date rows to the proposed manifest. A mismatch blocks ordinary Build even if the row count matches. An explicit override is available for unresolved metadata and atypical indexes; it resets when the unresolved issues or proposal change. A mismatched automatic index is not relinked. Manual mappings may still be used deliberately. The existing structural checks for valid positions, required tabs, and usable replacement-index link mappings remain in effect. Duplicate final filenames must be resolved before building a reusable manifest.
+5. Build. The default revision ZIP includes the finished PDF, updated formula-driven prepIndex v3 workbook, `binder-manifest.json` with actual page ranges and `change-log.csv`. Turn off Revision ZIP for separate PDF and XLSX downloads. The new workbook defaults to Final order and can serve as the original prepIndex for the next revision. Retained documents keep their IDs and overrides; replacements receive a new ID even if the filename is unchanged. The change log records added, removed, moved, replaced and metadata-changed records against the original manifest (not a cumulative, tamper-proof audit trail).
+
+Without a supplied prepIndex, existing metadata is reconstructed from detected index rows. Original filenames cannot be recovered reliably from a merged PDF, so the generated workbook uses clearly marked `[Recovered TAB n]` placeholder filenames and a Filename provenance column. These are not verified original filenames; incomplete metadata is flagged. New PDFs use their actual filenames. Keep the actual source workbook whenever possible.
+
+### Verification
+
+`npm test` runs the shared manifest tests and new insertion tests. The Chromium UI was smoke-tested using injected parsed record/index data, not actual PDF or XLSX parsing. A full production build and real PDF/XLSX round-trip require the installed dependencies (`npm install`, `npm run build`). Reorder, Sync, Split PDF and Split into Volumes have not yet been migrated to the lifecycle engine.
 
 ## v0.17.0 — shared manifest engine and Build revision output
 

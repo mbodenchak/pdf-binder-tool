@@ -110,12 +110,12 @@ export function createBinderManifest(entries,previous=[],options={}) {
   const counts=new Map();
   for(const e of entries) counts.set(e.filename.toLowerCase(),(counts.get(e.filename.toLowerCase())||0)+1);
   const sections=entries.map((e,i)=>{
-    const old=prior.get(e.filename)||{}, p=parsePrepFilename(e.filename);
+    const old=e.freshIdentity?{}:(prior.get(e.filename)||{}), p=parsePrepFilename(e.filename);
     const description=nonblank(e.description)?text(e.description):p.description;
     const date=nonblank(e.date)?text(e.date):p.display;
     const manualDescription=description===p.description?'':description;
     let manualDisplay=nonblank(old.manualDisplay)?old.manualDisplay:'';
-    let manualSort=nonblank(old.manualSort)?old.manualSort:'';
+    let manualSort=nonblank(e.manualSort)?e.manualSort:nonblank(old.manualSort)?old.manualSort:'';
     const manualTie=nonblank(old.manualTie)?(Number.isFinite(Number(old.manualTie))?Number(old.manualTie):old.manualTie):'';
     if(date!==p.display && date!=='REVIEW') {
       manualDisplay=date;
@@ -136,6 +136,7 @@ export function createBinderManifest(entries,previous=[],options={}) {
     const old=prior.get(r.filename);
     if(!old) changes.push({at,operation:previous.length?'Added':'Built',filename:r.filename,documentId:r.documentId,previousPosition:'',newPosition:r.order});
     else {
+      if(old.documentId && old.documentId!==r.documentId) changes.push({at,operation:'Identity changed',filename:r.filename,documentId:r.documentId,previousPosition:old.order,newPosition:r.order});
       if(old.order!==r.order) changes.push({at,operation:'Moved',filename:r.filename,documentId:r.documentId,previousPosition:old.order,newPosition:r.order});
       if(old.description!==r.description||old.date!==r.date) changes.push({at,operation:'Metadata edited',filename:r.filename,documentId:r.documentId,previousPosition:old.order,newPosition:r.order,previousDescription:old.description,newDescription:r.description,previousDate:old.date,newDate:r.date});
     }
@@ -188,7 +189,7 @@ export function buildPrepWorkbook(XLSX,manifest) {
   prep['!cols']=[{wch:48},{wch:48},{wch:55},{wch:14},{wch:14},{wch:15},{wch:24},{wch:18},{wch:18},{wch:30},...Array.from({length:7},()=>({wch:17,hidden:true})),{wch:18},{wch:12,hidden:true},{wch:16},{wch:39},{wch:48},{wch:18,hidden:true},{wch:20,hidden:true},{wch:20,hidden:true}];
   prep['!autofilter']={ref:`A4:W${last}`}; XLSX.utils.book_append_sheet(wb,prep,'Prep');
   const idx=XLSX.utils.aoa_to_sheet([['Word-ready Index Output'],['Copy B:C to Word. Resolve REVIEW rows; invalid final positions are omitted until fixed.'],['No.','Description','Date','Filename','Status','Source Row','Document ID','Chronological Rank']]);
-  const man=XLSX.utils.aoa_to_sheet([['Binder Manifest — Exact Filename Order'],['Order','Filename','Description','Date','Status','Document ID','Chronological Rank','Tab Filename']]);
+  const man=XLSX.utils.aoa_to_sheet([['Binder Manifest — Exact Filename Order'],['Order','Filename','Description','Date','Status','Document ID','Chronological Rank','Tab Filename','Filename provenance']]);
   for(let i=0;i<capacity;i++){
     const r=i+4,m=i+3,a=records[i],order=i+1,match=`MATCH(${order},Prep!$W$5:$W$${last},0)`;
     put(idx,`A${r}`,a?order:'',`IFERROR(IF(ISNUMBER(${match}),${order},""),"")`);
@@ -196,14 +197,15 @@ export function buildPrepWorkbook(XLSX,manifest) {
     put(idx,`F${r}`,a?i+5:'',`IF(A${r}="","",${match}+4)`);
     for(const [col,src,v] of [['A','A',a?.order],['B','D',a?.filename],['C','B',a?.description],['D','C',a?.date],['E','E',a?.status],['F','G',a?.documentId],['G','H',a?.chronologicalRank]])put(man,`${col}${m}`,v??'',`IF('Index Output'!A${r}="","",'Index Output'!${src}${r})`);
     if(a)put(man,`H${m}`,a.tabFilename);
+    put(man,`I${m}`,a?(/\[Recovered TAB \d+\]\.pdf$/i.test(a.filename)?'Reconstructed — original unknown':'Source filename'):'',`IF(B${m}="","",IF(ISNUMBER(SEARCH("[Recovered TAB ",B${m})),"Reconstructed — original unknown","Source filename"))`);
   }
-  idx['!ref']=`A1:K${capacity+3}`;man['!ref']=`A1:H${capacity+2}`;
-  idx['!cols']=[{wch:8},{wch:60},{wch:16},{wch:50},{wch:30},{wch:12},{wch:39},{wch:18},{wch:4},{wch:15},{wch:16}];man['!cols']=[{wch:8},{wch:50},{wch:60},{wch:16},{wch:30},{wch:39},{wch:18},{wch:30}];
+  idx['!ref']=`A1:K${capacity+3}`;man['!ref']=`A1:I${capacity+2}`;
+  idx['!cols']=[{wch:8},{wch:60},{wch:16},{wch:50},{wch:30},{wch:12},{wch:39},{wch:18},{wch:4},{wch:15},{wch:16}];man['!cols']=[{wch:8},{wch:50},{wch:60},{wch:16},{wch:30},{wch:39},{wch:18},{wch:30},{wch:36}];
   put(idx,'J1','Records');put(idx,'K1','Needs Review');put(idx,'J2',n,`SUMPRODUCT(--(Prep!$A$5:$A$${last}<>""))`);put(idx,'K2',records.filter(a=>/^REVIEW/.test(a.status)).length,`COUNTIF(Prep!$J$5:$J$${last},"REVIEW*")`);
   XLSX.utils.book_append_sheet(wb,idx,'Index Output');XLSX.utils.book_append_sheet(wb,man,'Binder Manifest');
   const rules=XLSX.utils.aoa_to_sheet([['prepIndex v3 — Rules'],['Input','Behavior'],['A','Paste paths or filenames; exports use filenames only.'],['B3','Final = explicit positions (T). Chronological = rank (R).'],['G:I','Manual display date, real Excel sort date, integer priority -999 to 999.'],['T:V','Final position, persistent document ID, manual description.'],['Dates','yy.mm.dd; yy.mm before day 1; yy-yy between Dec and Jan; [undated] last.'],['IEP rule','IEP / IEP Amendment after other same-day records; IEP NOM separate.'],['Index Output','Copy B:C into Word. Resolve REVIEW statuses first.'],['Reimport','Recalculate and save in Excel after edits. Duplicate names or missing positions are rejected.'],['Capacity',capacity],['Revision state',manifest.state],['Source workbook',manifest.source],['Binder filename',manifest.binderFilename],['Mismatch override',manifest.validation.override?'Yes':'No'],['Audit','Change Log records this operation against imported manifest; not tamper-proof.']]);
   rules['!cols']=[{wch:28},{wch:100}];XLSX.utils.book_append_sheet(wb,rules,'Rules');
-  const log=XLSX.utils.json_to_sheet(manifest.changes,{header:['at','operation','filename','documentId','previousPosition','newPosition','previousDescription','newDescription','previousDate','newDate']});log['!cols']=[{wch:26},{wch:20},{wch:50},{wch:39},{wch:18},{wch:18},{wch:45},{wch:45},{wch:16},{wch:16}];XLSX.utils.book_append_sheet(wb,log,'Change Log');
+  const log=XLSX.utils.json_to_sheet(manifest.changes,{header:['at','operation','filename','documentId','previousPosition','newPosition','previousDescription','newDescription','previousDate','newDate','previousFilename','previousDocumentId']});log['!cols']=[{wch:26},{wch:20},{wch:50},{wch:39},{wch:18},{wch:18},{wch:45},{wch:45},{wch:16},{wch:16}];XLSX.utils.book_append_sheet(wb,log,'Change Log');
   const validation=XLSX.utils.aoa_to_sheet([['Revision validation'],['State',manifest.state],['Override',manifest.validation.override?'Yes':'No'],['Index verification',manifest.validation.indexPresent?(manifest.validation.indexChecked?(manifest.validation.indexMatches?'Matched':'Mismatch'):'Not reconciled (no completed prepIndex check)'):'No index supplied'],['Check','Position','Expected','Actual'],...(manifest.validation.issues||[]).map(x=>[x.check,x.position,x.expected,x.actual])]);validation['!cols']=[{wch:30},{wch:12},{wch:65},{wch:65}];XLSX.utils.book_append_sheet(wb,validation,'Validation');
   return wb;
 }

@@ -8,15 +8,6 @@
   </head>
   <body>
     <div id="app">
-      <header class="app-header">
-        <div>
-          <p class="eyebrow">LOCAL PDF WORKSPACE</p>
-          <h1>PDF Binder Tool</h1>
-          <p class="subtitle">Split combined PDFs, edit and reorder tabbed binders, add linked index pages, and rebuild binders without uploading PDFs to a server.</p>
-        </div>
-        <div class="privacy-badge">Files stay in this browser session</div>
-      </header>
-
       <nav class="mode-tabs" aria-label="Tool mode">
         <button class="mode-tab active" data-mode="split">Split PDF</button>
         <button class="mode-tab" data-mode="build">Build Binder</button>
@@ -321,7 +312,8 @@
               Output
               <input id="insert-output-name" type="text" value="Edited Binder.pdf" />
             </label>
-            <button id="insert-download" class="primary" disabled>Build edited binder</button>
+            <label class="inline-check"><input id="insert-package" type="checkbox" checked /> Revision ZIP</label>
+            <button id="insert-download" class="primary" disabled>Build revision ZIP</button>
             <span id="insert-status" class="status">Open an existing tabbed binder to begin.</span>
           </div>
 
@@ -334,6 +326,14 @@
               <span id="insert-analysis-summary" class="index-detection-summary">No binder loaded.</span>
             </div>
             <div id="insert-structure-note" class="insert-structure-note">Load a binder to detect its tab positions.</div>
+          </section>
+
+          <section class="card insert-summary-panel">
+            <div class="panel-heading manifest-heading"><div><h2>Preparation check</h2><p>Import the prepIndex belonging to the original binder (not the proposed revision). The detected original index is checked before metadata is assigned by position.</p></div>
+              <div class="manifest-actions"><label class="file-button">Import existing prepIndex<input id="insert-prep-index" type="file" accept=".xlsx,.xls" hidden disabled /></label><button id="clear-insert-prep" disabled>Clear prepIndex</button><button id="export-insert-prep" disabled>Export proposed prepIndex</button></div></div>
+            <div class="insert-structure-note" id="insert-prep-summary">No binder loaded.</div>
+            <div class="table-wrap"><table class="index-table"><thead><tr><th>Check</th><th>Position</th><th>Expected</th><th>Actual</th></tr></thead><tbody id="insert-prep-issues"></tbody></table></div>
+            <label class="inline-check"><input id="allow-insert-mismatch" type="checkbox" disabled /> Explicitly allow unresolved metadata/index issues (review before building)</label>
           </section>
 
           <section class="card insert-index-panel">
@@ -368,6 +368,7 @@
                 <h2>Insert operations</h2>
                 <p>For each new PDF, choose its desired position in the <strong>finished</strong> binder. <strong>Replace</strong> keeps the number of positions the same; <strong>Insert &amp; shift</strong> creates a new position and shifts later content down.</p>
               </div>
+              <div class="manifest-actions"><button id="chronological-insert" type="button" disabled>Propose chronological positions</button></div>
             </div>
             <div class="table-wrap">
               <table class="insert-operations-table">
@@ -375,13 +376,15 @@
                   <tr>
                     <th>PDF</th>
                     <th>Description</th>
+                    <th>Display date</th>
+                    <th>Sort date override (MM/DD/YYYY)</th>
                     <th>Final position</th>
                     <th>Action</th>
                     <th>Remove</th>
                   </tr>
                 </thead>
                 <tbody id="insert-operations-body">
-                  <tr><td colspan="5" class="empty-cell">Add one or more PDFs to create insertion/replacement operations.</td></tr>
+                  <tr><td colspan="7" class="empty-cell">Add one or more PDFs to create insertion/replacement operations.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -401,11 +404,12 @@
                     <th>Position</th>
                     <th>Tab asset</th>
                     <th>Content</th>
+                    <th>Date</th>
                     <th>Source</th>
                   </tr>
                 </thead>
                 <tbody id="insert-preview-body">
-                  <tr><td colspan="4" class="empty-cell">Open a binder to preview its existing positions.</td></tr>
+                  <tr><td colspan="5" class="empty-cell">Open a binder to preview its existing positions.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -651,6 +655,7 @@
         </section>
 
       </main>
+      <footer class="app-footer">PDF Binder Tool <span>v0.18.0</span></footer>
     </div>
 
 
