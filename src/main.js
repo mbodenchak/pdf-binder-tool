@@ -3586,22 +3586,186 @@ function findDuplicateNames(names) {
   return [...counts.entries()].filter(([, count]) => count > 1).map(([name]) => name);
 }
 
-async function appendPdfToOutput(output, file) {
-  const source = await PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false });
-  const pages = await output.copyPages(source, source.getPageIndices());
+const flattenedPdfCache = new WeakMap();
+
+function isEncryptedPdfError(error) {
+  const name = String(error?.name || '').toLowerCase();
+  const message = friendlyError(error).toLowerCase();
+  return name.includes('encryptedpdf')
+    || message.includes('encrypted')
+    || message.includes('encryption');
+}
+
+function looksLikeProtectedPdfFailure(error) {
+  const message = friendlyError(error).toLowerCase();
+  return isEncryptedPdfError(error)
+    || message.includes('security')
+    || message.includes('permission')
+    || message.includes('password');
+}
+
+async function loadPdfLibSourceBestEffort(bytes) {
+  try {
+    return {
+      doc: await PDFDocument.load(bytes.slice(), { updateMetadata: false }),
+      ignoredEncryption: false,
+    };
+  } catch (error) {
+    if (!isEncryptedPdfError(error)) throw error;
+    // pdf-lib explicitly warns that ignoreEncryption does not decrypt content.
+    // We use it only as a best-effort retry for restriction/encryption-marked PDFs;
+    // if page copying still fails, the caller offers the raster-flatten fallback.
+    return {
+      doc: await PDFDocument.load(bytes.slice(), { updateMetadata: false, ignoreEncryption: true }),
+      ignoredEncryption: true,
+    };
+  }
+}
+
+function confirmFlattenForBinder(file, error) {
+  const reason = friendlyError(error);
+  return window.confirm(
+    `The PDF “${file.name}” cannot be copied normally.\n\n`
+    + `Reason: ${reason}\n\n`
+    + 'Flatten this PDF for binder use and continue?\n\n'
+    + 'Flattening will preserve the visible rendered page appearance (including visible signatures/stamps when PDF.js can render them), but it will remove cryptographic signature verification, interactive fields/links, vector/editable structure, and may remove searchable OCR text.\n\n'
+    + 'Choose OK to Flatten & continue, or Cancel to stop the build.'
+  );
+}
+
+async function canvasToJpegBytes(canvas, quality = 0.94) {
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob((result) => {
+      if (result) resolve(result);
+      else reject(new Error('Could not rasterize a PDF page for flattening.'));
+    }, 'image/jpeg', quality);
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function createFlattenedPdfBytes(file) {
+  const sourceBytes = new Uint8Array(await file.arrayBuffer());
+  const loadingTask = pdfjsLib.getDocument({ data: sourceBytes });
+  let pdf = null;
+  try {
+    pdf = await loadingTask.promise;
+    const flattened = await createOutputPdfDocument();
+    const renderScale = 200 / 72;
+
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const sourcePage = await pdf.getPage(pageNumber);
+      const baseViewport = sourcePage.getViewport({ scale: 1 });
+      const renderViewport = sourcePage.getViewport({ scale: renderScale });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.ceil(renderViewport.width));
+      canvas.height = Math.max(1, Math.ceil(renderViewport.height));
+      const context = canvas.getContext('2d', { alpha: false });
+      if (!context) throw new Error(`Could not create a canvas for page ${pageNumber}.`);
+      context.save();
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.restore();
+
+      await sourcePage.render({
+        canvas,
+        canvasContext: context,
+        viewport: renderViewport,
+        intent: 'print',
+        annotationMode: pdfjsLib.AnnotationMode.ENABLE,
+        background: '#ffffff',
+      }).promise;
+
+      const jpgBytes = await canvasToJpegBytes(canvas);
+      const image = await flattened.embedJpg(jpgBytes);
+      const outputPage = flattened.addPage([baseViewport.width, baseViewport.height]);
+      outputPage.drawImage(image, {
+        x: 0,
+        y: 0,
+        width: baseViewport.width,
+        height: baseViewport.height,
+      });
+
+      // Release the high-resolution backing store before rendering the next page.
+      canvas.width = 1;
+      canvas.height = 1;
+      sourcePage.cleanup?.();
+    }
+
+    return new Uint8Array(await flattened.save());
+  } catch (error) {
+    const message = friendlyError(error).toLowerCase();
+    if (message.includes('password')) {
+      throw new Error(`“${file.name}” requires a password to render. Open/unlock or print that PDF first, then try again.`);
+    }
+    throw error;
+  } finally {
+    try {
+      pdf?.cleanup?.();
+    } catch {
+      // Cleanup must never replace the actual flatten result/error.
+    }
+    try {
+      await loadingTask.destroy();
+    } catch {
+      // Same principle: cleanup is best-effort only.
+    }
+  }
+}
+
+async function getFlattenedPdfBytes(file) {
+  let promise = flattenedPdfCache.get(file);
+  if (!promise) {
+    promise = createFlattenedPdfBytes(file);
+    flattenedPdfCache.set(file, promise);
+    try {
+      await promise;
+    } catch (error) {
+      flattenedPdfCache.delete(file);
+      throw error;
+    }
+  }
+  return promise;
+}
+
+async function copyLoosePdfFileToOutput(output, file, { removeLinks = false } = {}) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let sourceInfo = null;
+  let primaryError = null;
+
+  try {
+    sourceInfo = await loadPdfLibSourceBestEffort(bytes);
+    const pages = await output.copyPages(sourceInfo.doc, sourceInfo.doc.getPageIndices());
+    let removedLinks = 0;
+    pages.forEach((page) => {
+      output.addPage(page);
+      if (removeLinks) removedLinks += removeLinkAnnotations(output, page);
+    });
+    return { pageCount: pages.length, removedLinks, flattened: false, ignoredEncryption: sourceInfo.ignoredEncryption };
+  } catch (error) {
+    primaryError = error;
+  }
+
+  const shouldOfferFlatten = sourceInfo?.ignoredEncryption
+    || looksLikeProtectedPdfFailure(primaryError);
+  if (!shouldOfferFlatten || !confirmFlattenForBinder(file, primaryError)) {
+    throw primaryError;
+  }
+
+  const flattenedBytes = await getFlattenedPdfBytes(file);
+  const flattenedSource = await PDFDocument.load(flattenedBytes.slice(), { updateMetadata: false });
+  const pages = await output.copyPages(flattenedSource, flattenedSource.getPageIndices());
   pages.forEach((page) => output.addPage(page));
-  return pages.length;
+  return { pageCount: pages.length, removedLinks: 0, flattened: true, ignoredEncryption: false };
+}
+
+async function appendPdfToOutput(output, file) {
+  const result = await copyLoosePdfFileToOutput(output, file);
+  return result.pageCount;
 }
 
 async function appendIndexPdfToOutput(output, file) {
-  const source = await PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false });
-  const pages = await output.copyPages(source, source.getPageIndices());
-  let removedLinks = 0;
-  pages.forEach((page) => {
-    output.addPage(page);
-    removedLinks += removeLinkAnnotations(output, page);
-  });
-  return { pageCount: pages.length, removedLinks };
+  const result = await copyLoosePdfFileToOutput(output, file, { removeLinks: true });
+  return { pageCount: result.pageCount, removedLinks: result.removedLinks, flattened: result.flattened };
 }
 
 function removeLinkAnnotations(pdfDoc, page) {

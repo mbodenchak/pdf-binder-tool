@@ -1,7 +1,14 @@
-# PDF Binder Tool — browser-only MVP v0.15.2
+# PDF Binder Tool — browser-only MVP v0.15.3
 
 
 
+
+
+## v0.15.3 — Protected/encrypted loose-PDF fallback
+
+Loose PDFs added in Build Binder, Insert Documents, or Sync now use a three-step compatibility path: normal pdf-lib copy, a best-effort `ignoreEncryption: true` retry when pdf-lib identifies encryption, and (only if copying still fails) an explicit **Flatten & continue** prompt. Flattening is opt-in and affects only the problem file. It renders each page locally in the browser with PDF.js at approximately 200 DPI using printable annotation appearances, then inserts those rendered pages into a fresh metadata-neutral PDF. This is intended to automate the common “print signed PDF to PDF, then insert it” workflow.
+
+Flattening preserves the visible rendered page appearance when PDF.js can display it, but intentionally sacrifices cryptographic signature verification, interactive form fields/links, vector/editable structure, and may sacrifice searchable OCR text. Password-required PDFs are not bypassed; they must still be unlocked/printed by the user. No document bytes are sent to a server.
 
 ## v0.15.2 — Positional TAB detection hardening
 
