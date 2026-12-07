@@ -165,8 +165,13 @@
               <input id="build-index" type="file" accept="application/pdf,.pdf" hidden />
             </label>
             <button id="clear-build-index" disabled>Clear index</button>
+            <label class="file-button prep-file-button">
+              Import prepIndex v2
+              <input id="build-prep-index" type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden />
+            </label>
+            <button id="clear-build-prep-index" disabled>Clear prepIndex</button>
             <label class="file-button secondary-file-button">
-              Import manifest
+              Import other manifest
               <input id="build-manifest" type="file" accept="application/json,.json,.xlsx,.xls" hidden />
             </label>
             <label class="inline-check">
@@ -188,6 +193,40 @@
             <button id="build-download" class="primary" disabled>Build &amp; download PDF</button>
             <span id="build-status" class="status">Add content PDFs in the order you want, or import a manifest.</span>
           </div>
+
+          <section class="card prep-reconcile-panel">
+            <div class="panel-heading manifest-heading">
+              <div>
+                <h2>Preparation check</h2>
+                <p>prepIndex v2 is authoritative when loaded. Content PDFs are exact-matched by filename and ordered from the Binder Manifest sheet. If an index PDF is also loaded, its detected Description/Date rows are checked against the same manifest before Build is allowed.</p>
+              </div>
+              <div class="manifest-actions">
+                <button id="reapply-prep-order" type="button" disabled>Reapply prepIndex order</button>
+                <span id="prep-reconcile-summary" class="validation-summary">No prepIndex loaded.</span>
+              </div>
+            </div>
+            <div class="prep-override-row">
+              <label class="inline-check">
+                <input id="allow-prep-mismatch" type="checkbox" disabled />
+                Allow build despite unresolved prepIndex/index mismatch
+              </label>
+            </div>
+            <div class="table-wrap">
+              <table class="prep-reconcile-table">
+                <thead>
+                  <tr>
+                    <th>Check</th>
+                    <th>Position</th>
+                    <th>Expected</th>
+                    <th>Actual</th>
+                  </tr>
+                </thead>
+                <tbody id="prep-reconcile-body">
+                  <tr><td colspan="4" class="empty-cell">Import prepIndex v2 to enable exact ordering and reconciliation.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
 
           <section class="card index-panel">
             <div class="panel-heading manifest-heading">
@@ -233,6 +272,7 @@
                     <th>Order</th>
                     <th>Positional tab</th>
                     <th>Description</th>
+                    <th>Date</th>
                     <th>Content PDF</th>
                     <th>Size</th>
                     <th>Move</th>
@@ -240,7 +280,7 @@
                   </tr>
                 </thead>
                 <tbody id="build-body">
-                  <tr><td colspan="8" class="empty-cell">No content PDFs loaded.</td></tr>
+                  <tr><td colspan="9" class="empty-cell">No content PDFs loaded.</td></tr>
                 </tbody>
               </table>
             </div>

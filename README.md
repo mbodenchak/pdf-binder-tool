@@ -1,7 +1,24 @@
-# PDF Binder Tool — browser-only MVP v0.15.3
+# PDF Binder Tool — browser-only MVP v0.16.0
 
 
 
+
+
+## v0.16.0 — prepIndex v2 authoritative Build workflow
+
+Build Binder can now import the upgraded `prepIndex_v2.xlsx` directly with **Import prepIndex v2**. The app reads the workbook's `Binder Manifest` sheet and treats its exact filenames/order as authoritative for the current Build session.
+
+- Loaded content PDFs are exact-matched by filename and automatically reordered to the prepIndex `Order`.
+- prepIndex Description and Date metadata populate the Build table.
+- **Reapply prepIndex order** restores manifest order after a manual drag/order edit.
+- The new **Preparation check** panel reports missing PDFs, extra PDFs, duplicate filenames, order drift, and unresolved `REVIEW` statuses from prepIndex.
+- When an index PDF is loaded or replaced, its numbered Description/Date rows are automatically compared against prepIndex row-by-row. A correct row count alone is no longer enough: changed or reordered index text is surfaced as a mismatch.
+- The normal Build button is blocked while an authoritative prepIndex/content/index mismatch remains unresolved. An explicit **Allow build despite unresolved prepIndex/index mismatch** checkbox is available for unusual cases.
+- Build's final-order table now displays the prepIndex Date next to each Description, and exported final-order Excel files record the Date plus prepIndex source/override state.
+- Existing **Match PDFs to index** remains available, but if it produces an order that conflicts with authoritative prepIndex, Preparation check catches the conflict before build.
+- Generic JSON/Excel manifests remain supported through **Import other manifest**; using that path clears prepIndex authoritative/reconciliation state.
+
+The intended normal workflow is now: `rename/date PDFs → prepIndex v2 → load PDFs/tabs → import prepIndex v2 → load Word-generated index PDF → verify green Preparation check → Build`.
 
 
 ## v0.15.3 — Protected/encrypted loose-PDF fallback

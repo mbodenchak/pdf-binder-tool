@@ -85,6 +85,12 @@ const els = {
   insertBuildTabs: document.querySelector('#insert-build-tabs'),
   createBuildBookmarks: document.querySelector('#create-build-bookmarks'),
   buildManifest: document.querySelector('#build-manifest'),
+  buildPrepIndex: document.querySelector('#build-prep-index'),
+  clearBuildPrepIndex: document.querySelector('#clear-build-prep-index'),
+  reapplyPrepOrder: document.querySelector('#reapply-prep-order'),
+  allowPrepMismatch: document.querySelector('#allow-prep-mismatch'),
+  prepReconcileSummary: document.querySelector('#prep-reconcile-summary'),
+  prepReconcileBody: document.querySelector('#prep-reconcile-body'),
   buildOutputName: document.querySelector('#build-output-name'),
   buildDownload: document.querySelector('#build-download'),
   buildStatus: document.querySelector('#build-status'),
@@ -200,6 +206,8 @@ const buildState = {
   entries: [],
   tabFiles: [],
   manifest: null,
+  prepIndex: null,
+  prepIndexFileName: '',
   draggedEntryId: null,
   indexFile: null,
   indexInfo: null,
@@ -422,6 +430,10 @@ els.createIndexLinks.addEventListener('change', () => {
   updateBuildStatusSummary();
 });
 els.buildManifest.addEventListener('change', importBuildManifest);
+els.buildPrepIndex.addEventListener('change', importBuildPrepIndex);
+els.clearBuildPrepIndex.addEventListener('click', clearBuildPrepIndex);
+els.reapplyPrepOrder.addEventListener('click', reapplyPrepIndexOrder);
+els.allowPrepMismatch.addEventListener('change', () => { renderBuildTable(); updateBuildStatusSummary(); });
 els.buildDownload.addEventListener('click', buildAndDownload);
 els.exportBuildXlsx.addEventListener('click', exportBuildXlsx);
 
@@ -3021,6 +3033,9 @@ async function importBuildManifest(event) {
   try {
     const parsed = await readManifestFile(file);
     if (!parsed || !Array.isArray(parsed.sections)) throw new Error('Manifest does not contain a sections array.');
+    buildState.prepIndex = null;
+    buildState.prepIndexFileName = '';
+    els.allowPrepMismatch.checked = false;
     buildState.manifest = parsed;
     applyBuildManifestOrder();
     applyBuildManifestMetadata();
@@ -3051,7 +3066,7 @@ async function readManifestFile(file) {
 
   if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
     const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-    const sheet = workbook.Sheets.Manifest || workbook.Sheets[workbook.SheetNames[0]];
+    const sheet = workbook.Sheets['Binder Manifest'] || workbook.Sheets.Manifest || workbook.Sheets[workbook.SheetNames[0]];
     if (!sheet) throw new Error('Workbook does not contain a readable worksheet.');
     const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
     if (!rows.length) throw new Error('Manifest worksheet is empty.');
@@ -3077,6 +3092,7 @@ function manifestFromSpreadsheetRows(rows) {
     endPage: numberOrNull(getSpreadsheetValue(row, ['End Page'])),
     pageCount: numberOrNull(getSpreadsheetValue(row, ['Page Count'])),
     tabFilename: getSpreadsheetValue(row, ['Tab Filename']),
+    status: getSpreadsheetValue(row, ['Status', 'Validation Status']),
   }));
 
   return {
@@ -3104,6 +3120,285 @@ function numberOrNull(value) {
   if (value == null || value === '') return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+
+async function importBuildPrepIndex(event) {
+  const [file] = event.target.files;
+  if (!file) return;
+
+  try {
+    const parsed = await readPrepIndexFile(file);
+    buildState.prepIndex = parsed;
+    buildState.prepIndexFileName = file.name;
+    buildState.manifest = parsed;
+    buildState.matchAssignments = new Map();
+    els.allowPrepMismatch.checked = false;
+    applyBuildManifestOrder();
+    applyBuildManifestMetadata();
+    applyBuildTabOrder();
+    renderBuildTable();
+    updateBuildStatusSummary();
+
+    const reconciliation = getPrepReconciliation();
+    const exact = reconciliation.content.exactMatches;
+    const total = reconciliation.content.expectedCount;
+    setBuildStatus(`prepIndex loaded. ${exact} of ${total} manifest filename${total === 1 ? '' : 's'} currently exact-match loaded PDFs.${reconciliation.content.orderMatches ? ' Content order matches the manifest.' : ' Use Reapply prepIndex order after all PDFs are loaded if needed.'}`, reconciliation.blocking ? 'error' : 'success');
+  } catch (error) {
+    console.error(error);
+    setBuildStatus(`Could not import prepIndex: ${friendlyError(error)}`, 'error');
+  } finally {
+    event.target.value = '';
+  }
+}
+
+async function readPrepIndexFile(file) {
+  const lower = file.name.toLowerCase();
+  if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls')) {
+    throw new Error('prepIndex must be an Excel workbook (.xlsx or .xls).');
+  }
+  const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const sheet = workbook.Sheets['Binder Manifest'];
+  if (!sheet) throw new Error('Workbook does not contain the required “Binder Manifest” sheet from prepIndex v2.');
+  const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
+  const parsed = manifestFromSpreadsheetRows(rows);
+  parsed.sections = parsed.sections
+    .filter((section) => String(section.filename || '').trim())
+    .map((section, index) => ({ ...section, order: numberOrNull(section.order) ?? index + 1 }))
+    .sort((a, b) => a.order - b.order);
+  if (!parsed.sections.length) throw new Error('Binder Manifest does not contain any populated filenames. Open/recalculate the workbook in Excel and save it if the formula output is blank.');
+
+  const filenames = parsed.sections.map((section) => String(section.filename).trim());
+  const duplicateFilenames = findDuplicateNames(filenames);
+  if (duplicateFilenames.length) throw new Error(`Binder Manifest contains duplicate filenames: ${duplicateFilenames.join(', ')}.`);
+  const orderCounts = new Map();
+  parsed.sections.forEach((section) => orderCounts.set(section.order, (orderCounts.get(section.order) || 0) + 1));
+  const duplicateOrders = [...orderCounts.entries()].filter(([, count]) => count > 1).map(([order]) => order);
+  if (duplicateOrders.length) throw new Error(`Binder Manifest contains duplicate Order values: ${duplicateOrders.join(', ')}.`);
+
+  return {
+    ...parsed,
+    schema: 'pdf-binder-tool/prep-index-v2',
+    sourceFile: file.name,
+  };
+}
+
+function clearBuildPrepIndex() {
+  buildState.prepIndex = null;
+  buildState.prepIndexFileName = '';
+  buildState.manifest = null;
+  els.allowPrepMismatch.checked = false;
+  renderBuildTable();
+  updateBuildStatusSummary();
+}
+
+function reapplyPrepIndexOrder() {
+  if (!buildState.prepIndex?.sections?.length) return;
+  buildState.manifest = buildState.prepIndex;
+  applyBuildManifestOrder();
+  applyBuildManifestMetadata();
+  renderBuildTable();
+  updateBuildStatusSummary();
+  const reconciliation = getPrepReconciliation();
+  setBuildStatus(reconciliation.content.orderMatches
+    ? `Reapplied ${buildState.prepIndexFileName || 'prepIndex'} order to the loaded content PDFs.`
+    : 'Reapplied all currently matchable prepIndex filenames. Missing/extra PDFs still need review.', reconciliation.content.orderMatches ? 'success' : 'error');
+}
+
+function prepExactFilenameCounts(values) {
+  const counts = new Map();
+  values.forEach((value) => {
+    const key = String(value || '').trim();
+    if (!key) return;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  });
+  return counts;
+}
+
+function prepReconcileDateKey(value) {
+  const text = String(value || '').trim();
+  if (!text) return '';
+  const exact = canonicalBuildMatchDate(text);
+  if (exact) return exact;
+  return normalizeSyncText(text);
+}
+
+function prepIndexDescriptionsMatch(expected, actual) {
+  const a = normalizeSyncText(expected);
+  const b = normalizeSyncText(actual);
+  if (!a) return true;
+  return a === b;
+}
+
+function prepIndexDatesMatch(expected, actual) {
+  const a = prepReconcileDateKey(expected);
+  const b = prepReconcileDateKey(actual);
+  if (!a) return true;
+  return a === b;
+}
+
+function getPrepReconciliation() {
+  const prep = buildState.prepIndex;
+  if (!prep?.sections?.length) {
+    return {
+      active: false,
+      blocking: false,
+      issues: [],
+      content: { expectedCount: 0, loadedCount: buildState.entries.length, exactMatches: 0, orderMatches: false },
+      index: { state: 'not-checked', ok: true, mismatches: 0 },
+    };
+  }
+
+  const sections = [...prep.sections].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const loadedNames = buildState.entries.map((entry) => entry.file.name);
+  const expectedNames = sections.map((section) => String(section.filename || '').trim());
+  const loadedCounts = prepExactFilenameCounts(loadedNames);
+  const expectedCounts = prepExactFilenameCounts(expectedNames);
+  const issues = [];
+
+  const missing = [];
+  expectedCounts.forEach((count, name) => {
+    const have = loadedCounts.get(name) || 0;
+    for (let i = have; i < count; i += 1) missing.push(name);
+  });
+  const extra = [];
+  loadedCounts.forEach((count, name) => {
+    const expected = expectedCounts.get(name) || 0;
+    for (let i = expected; i < count; i += 1) extra.push(name);
+  });
+  missing.forEach((name) => issues.push({ severity: 'error', check: 'Missing PDF', position: expectedNames.indexOf(name) + 1 || '', expected: name, actual: 'Not loaded' }));
+  extra.forEach((name) => issues.push({ severity: 'error', check: 'Extra PDF', position: '', expected: 'Not in prepIndex', actual: name }));
+
+  const duplicateLoaded = findDuplicateNames(loadedNames);
+  duplicateLoaded.forEach((name) => issues.push({ severity: 'error', check: 'Duplicate PDF', position: '', expected: 'One exact filename', actual: name }));
+
+  const exactMatches = sections.filter((section) => loadedCounts.has(String(section.filename || '').trim())).length;
+  const orderMatches = buildState.entries.length === sections.length
+    && sections.every((section, index) => buildState.entries[index]?.file.name === String(section.filename || '').trim());
+
+  if (!missing.length && !extra.length && !duplicateLoaded.length && !orderMatches) {
+    const limit = Math.min(sections.length, buildState.entries.length);
+    let shown = 0;
+    for (let index = 0; index < limit && shown < 20; index += 1) {
+      const expected = String(sections[index].filename || '').trim();
+      const actual = buildState.entries[index]?.file.name || '';
+      if (expected !== actual) {
+        issues.push({ severity: 'error', check: 'Content order', position: index + 1, expected, actual });
+        shown += 1;
+      }
+    }
+    if (shown === 20 && sections.length > 20) {
+      issues.push({ severity: 'warning', check: 'Content order', position: '…', expected: 'Additional order mismatches exist', actual: 'Use Reapply prepIndex order' });
+    }
+  }
+
+  sections.forEach((section, index) => {
+    const status = String(section.status || '').trim();
+    if (/^review/i.test(status)) {
+      issues.push({ severity: 'error', check: 'prepIndex review', position: index + 1, expected: 'Resolved prepIndex status', actual: status });
+    }
+  });
+
+  const indexResult = { state: 'not-loaded', ok: true, mismatches: 0 };
+  if (buildState.indexFile) {
+    indexResult.state = buildState.indexLoading ? 'loading' : 'checked';
+    if (buildState.indexLoading) {
+      indexResult.ok = false;
+      issues.push({ severity: 'error', check: 'Index', position: '', expected: 'Analysis complete', actual: 'Still analyzing' });
+    } else if (buildState.indexInfo?.error) {
+      indexResult.ok = false;
+      issues.push({ severity: 'error', check: 'Index', position: '', expected: 'Readable numbered index', actual: buildState.indexInfo.error });
+    } else {
+      const rows = buildState.indexInfo?.rows || [];
+      const sequential = validateSequentialIndexRows(rows, sections.length);
+      if (!sequential.ok) {
+        indexResult.ok = false;
+        issues.push({ severity: 'error', check: 'Index structure', position: '', expected: `Rows 1–${sections.length}`, actual: sequential.reason });
+      } else {
+        const byNumber = new Map(rows.map((row) => [row.number, row]));
+        sections.forEach((section, index) => {
+          const position = index + 1;
+          const row = byNumber.get(position);
+          if (!row) return;
+          if (!prepIndexDescriptionsMatch(section.description, row.description)) {
+            indexResult.ok = false;
+            indexResult.mismatches += 1;
+            issues.push({ severity: 'error', check: 'Index description', position, expected: String(section.description || ''), actual: String(row.description || '') });
+          }
+          if (!prepIndexDatesMatch(section.date, row.date)) {
+            indexResult.ok = false;
+            indexResult.mismatches += 1;
+            issues.push({ severity: 'error', check: 'Index date', position, expected: String(section.date || ''), actual: String(row.date || '') });
+          }
+        });
+      }
+    }
+  }
+
+  const blocking = issues.some((issue) => issue.severity === 'error');
+  return {
+    active: true,
+    blocking,
+    issues,
+    content: {
+      expectedCount: sections.length,
+      loadedCount: buildState.entries.length,
+      exactMatches,
+      orderMatches,
+      missing,
+      extra,
+    },
+    index: indexResult,
+  };
+}
+
+function getPrepBuildGate() {
+  const reconciliation = getPrepReconciliation();
+  if (!reconciliation.active || !reconciliation.blocking) return { ok: true, reconciliation };
+  if (els.allowPrepMismatch.checked) return { ok: true, override: true, reconciliation };
+  return { ok: false, reconciliation, message: 'prepIndex reconciliation found unresolved mismatches. Review the Preparation check, reapply the manifest order, update the index, or explicitly enable the override.' };
+}
+
+function renderPrepReconciliation() {
+  const reconciliation = getPrepReconciliation();
+  els.clearBuildPrepIndex.disabled = !reconciliation.active;
+  els.reapplyPrepOrder.disabled = !reconciliation.active || !buildState.entries.length;
+  els.allowPrepMismatch.disabled = !reconciliation.active || !reconciliation.blocking;
+  if (!reconciliation.blocking) els.allowPrepMismatch.checked = false;
+
+  if (!reconciliation.active) {
+    els.prepReconcileSummary.textContent = 'No prepIndex loaded.';
+    els.prepReconcileSummary.className = 'validation-summary';
+    els.prepReconcileBody.innerHTML = '<tr><td colspan="4" class="empty-cell">Import prepIndex v2 to enable exact ordering and reconciliation.</td></tr>';
+    return;
+  }
+
+  const content = reconciliation.content;
+  let indexPhrase = 'No index PDF loaded yet.';
+  if (buildState.indexFile) {
+    indexPhrase = reconciliation.index.ok
+      ? `Index matches ${content.expectedCount} manifest row${content.expectedCount === 1 ? '' : 's'}.`
+      : 'Index does not reconcile with prepIndex.';
+  }
+  const override = reconciliation.blocking && els.allowPrepMismatch.checked ? ' Override enabled.' : '';
+  els.prepReconcileSummary.textContent = `${buildState.prepIndexFileName || 'prepIndex'} — ${content.exactMatches}/${content.expectedCount} exact filenames loaded; ${content.orderMatches ? 'content order matches' : 'content order needs review'}. ${indexPhrase}${override}`;
+  els.prepReconcileSummary.className = `validation-summary ${reconciliation.blocking && !els.allowPrepMismatch.checked ? 'error' : 'success'}`;
+
+  if (!reconciliation.issues.length) {
+    const indexStatus = buildState.indexFile ? 'Index Description/Date rows match prepIndex.' : 'Add the finished index PDF for the final index/content check.';
+    els.prepReconcileBody.innerHTML = `
+      <tr><td class="issue-kind-ok">Content filenames/order</td><td>1–${content.expectedCount}</td><td>prepIndex Binder Manifest</td><td>Exact match</td></tr>
+      <tr><td class="issue-kind-ok">Index</td><td></td><td>prepIndex descriptions/dates</td><td>${escapeHtml(indexStatus)}</td></tr>`;
+    return;
+  }
+
+  els.prepReconcileBody.innerHTML = reconciliation.issues.map((issue) => `
+    <tr class="issue-${issue.severity}">
+      <td class="issue-kind-${issue.severity}">${escapeHtml(issue.check)}</td>
+      <td>${escapeHtml(issue.position)}</td>
+      <td>${escapeHtml(issue.expected)}</td>
+      <td>${escapeHtml(issue.actual)}</td>
+    </tr>`).join('');
 }
 
 function applyBuildManifestOrder() {
@@ -3397,15 +3692,17 @@ function applyBuildMatchOrder() {
 
 function renderBuildTable() {
   renderIndexPanel();
+  renderPrepReconciliation();
   els.clearBuildTabs.disabled = buildState.tabFiles.length === 0;
   els.exportBuildXlsx.disabled = buildState.entries.length === 0;
   const tabsEnabled = els.insertBuildTabs.checked;
   const hasEnoughTabs = !tabsEnabled || buildState.tabFiles.length >= buildState.entries.length;
   const indexValidation = getIndexLinkValidation();
-  els.buildDownload.disabled = buildState.entries.length === 0 || !hasEnoughTabs || !indexValidation.ok;
+  const prepGate = getPrepBuildGate();
+  els.buildDownload.disabled = buildState.entries.length === 0 || !hasEnoughTabs || !indexValidation.ok || !prepGate.ok;
 
   if (!buildState.entries.length) {
-    els.buildBody.innerHTML = '<tr><td colspan="8" class="empty-cell">No content PDFs loaded.</td></tr>';
+    els.buildBody.innerHTML = '<tr><td colspan="9" class="empty-cell">No content PDFs loaded.</td></tr>';
     return;
   }
 
@@ -3428,6 +3725,7 @@ function renderBuildTable() {
       <td><input class="build-order-input" type="number" min="1" max="${buildState.entries.length}" value="${index + 1}" title="Type a new position and press Enter" aria-label="Content position" /></td>
       <td>${tabCell}</td>
       <td><input class="build-description-input" data-action="description" value="${escapeAttr(entry.description)}" /></td>
+      <td>${escapeHtml(entry.date || '')}</td>
       <td>${escapeHtml(entry.file.name)}</td>
       <td>${formatBytes(entry.file.size)}</td>
       <td>
@@ -3548,6 +3846,12 @@ function updateBuildStatusSummary() {
 
   const duplicateNames = findDuplicateNames(buildState.entries.map((entry) => entry.file.name));
   const duplicateNote = duplicateNames.length ? ` Warning: duplicate content filename${duplicateNames.length === 1 ? '' : 's'} (${duplicateNames.join(', ')}) can make manifest matching ambiguous.` : '';
+  const prepGate = getPrepBuildGate();
+  if (!prepGate.ok) {
+    setBuildStatus(prepGate.message, 'error');
+    return;
+  }
+  const prepOverrideNote = prepGate.override ? ' prepIndex mismatch override is enabled.' : '';
   const indexValidation = getIndexLinkValidation();
   if (!indexValidation.ok) {
     setBuildStatus(indexValidation.message, 'error');
@@ -3560,13 +3864,13 @@ function updateBuildStatusSummary() {
     : '';
 
   if (!els.insertBuildTabs.checked) {
-    setBuildStatus(`${contentCount} content PDF${contentCount === 1 ? '' : 's'} loaded. Positional tab insertion is off.${buildState.indexFile ? ' The index will be the first top-level bookmark named INDEX.' : ''}${indexNote}${duplicateNote}`, duplicateNames.length ? 'error' : '');
+    setBuildStatus(`${contentCount} content PDF${contentCount === 1 ? '' : 's'} loaded. Positional tab insertion is off.${buildState.indexFile ? ' The index will be the first top-level bookmark named INDEX.' : ''}${indexNote}${duplicateNote}${prepOverrideNote}`, duplicateNames.length ? 'error' : '');
     return;
   }
 
   if (tabCount < contentCount) {
     const missing = contentCount - tabCount;
-    setBuildStatus(`${contentCount} content PDF${contentCount === 1 ? '' : 's'} and ${tabCount} tab PDF${tabCount === 1 ? '' : 's'} loaded. Add ${missing} more tab PDF${missing === 1 ? '' : 's'} or turn off tab insertion.${buildState.indexFile ? ' The index will be the first top-level bookmark named INDEX.' : ''}${indexNote}${duplicateNote}`, 'error');
+    setBuildStatus(`${contentCount} content PDF${contentCount === 1 ? '' : 's'} and ${tabCount} tab PDF${tabCount === 1 ? '' : 's'} loaded. Add ${missing} more tab PDF${missing === 1 ? '' : 's'} or turn off tab insertion.${buildState.indexFile ? ' The index will be the first top-level bookmark named INDEX.' : ''}${indexNote}${duplicateNote}${prepOverrideNote}`, 'error');
     return;
   }
 
@@ -3574,7 +3878,7 @@ function updateBuildStatusSummary() {
   const extraNote = extra ? ` ${extra} extra tab PDF${extra === 1 ? '' : 's'} will not be used.` : '';
   const indexBookmarkNote = buildState.indexFile ? ' The index will be the first top-level bookmark named INDEX.' : '';
   const bookmarkNote = els.createBuildBookmarks.checked ? ` ${contentCount} positional tab bookmark${contentCount === 1 ? '' : 's'} will follow.` : '';
-  setBuildStatus(`${contentCount} content PDF${contentCount === 1 ? '' : 's'} will be paired with the first ${contentCount} positional tab PDF${contentCount === 1 ? '' : 's'}.${indexBookmarkNote}${bookmarkNote}${indexNote}${extraNote}${duplicateNote}`, duplicateNames.length ? 'error' : 'success');
+  setBuildStatus(`${contentCount} content PDF${contentCount === 1 ? '' : 's'} will be paired with the first ${contentCount} positional tab PDF${contentCount === 1 ? '' : 's'}.${indexBookmarkNote}${bookmarkNote}${indexNote}${extraNote}${duplicateNote}${prepOverrideNote}`, duplicateNames.length ? 'error' : 'success');
 }
 
 function findDuplicateNames(names) {
@@ -3867,6 +4171,11 @@ async function buildAndDownload() {
     updateBuildStatusSummary();
     return;
   }
+  const prepGate = getPrepBuildGate();
+  if (!prepGate.ok) {
+    updateBuildStatusSummary();
+    return;
+  }
 
   els.buildDownload.disabled = true;
   try {
@@ -3957,11 +4266,12 @@ function exportBuildXlsx() {
     'Index Description': indexRowsByNumber.get(index + 1)?.description || '',
     'Index Date': indexRowsByNumber.get(index + 1)?.date || '',
     Description: entry.description,
+    Date: entry.date || '',
     Filename: entry.file.name,
     'File Size': formatBytes(entry.file.size),
   }));
   const sheet = XLSX.utils.json_to_sheet(rows);
-  sheet['!cols'] = [{ wch: 8 }, { wch: 14 }, { wch: 26 }, { wch: 28 }, { wch: 50 }, { wch: 16 }, { wch: 44 }, { wch: 50 }, { wch: 14 }];
+  sheet['!cols'] = [{ wch: 8 }, { wch: 14 }, { wch: 26 }, { wch: 28 }, { wch: 50 }, { wch: 16 }, { wch: 44 }, { wch: 16 }, { wch: 50 }, { wch: 14 }];
   XLSX.utils.book_append_sheet(workbook, sheet, 'Manifest');
 
   const configSheet = XLSX.utils.aoa_to_sheet([
@@ -3975,6 +4285,9 @@ function exportBuildXlsx() {
     ['Index pages', buildState.indexInfo?.pageCount || ''],
     ['Index Description links created', buildState.indexFile && els.createIndexLinks.checked ? 'Yes' : 'No'],
     ['Detected index rows', buildState.indexInfo?.rows?.length || ''],
+    ['prepIndex source', buildState.prepIndexFileName || ''],
+    ['prepIndex authoritative', buildState.prepIndex?.sections?.length ? 'Yes' : 'No'],
+    ['prepIndex mismatch override', buildState.prepIndex?.sections?.length && els.allowPrepMismatch.checked ? 'Yes' : 'No'],
   ]);
   configSheet['!cols'] = [{ wch: 22 }, { wch: 70 }];
   XLSX.utils.book_append_sheet(workbook, configSheet, 'Binder Settings');

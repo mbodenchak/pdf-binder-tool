@@ -147,6 +147,17 @@ td input { width: 100%; min-width: 130px; border: 1px solid #ccd4df; border-radi
 
 .muted { color: #7b8491; font-size: .76rem; }
 
+
+.prep-reconcile-panel { overflow: hidden; margin-bottom: 16px; }
+.prep-file-button { background: #eef6ff; border-color: #9fc2e8; }
+.prep-override-row { display: flex; justify-content: flex-end; padding: 7px 13px; border-bottom: 1px solid #e4e8ee; background: #fbfcfd; }
+.prep-reconcile-table td:first-child { font-weight: 800; }
+.prep-reconcile-table tr.issue-error { background: #fffafa; }
+.prep-reconcile-table tr.issue-warning { background: #fffdf8; }
+.prep-reconcile-table .issue-kind-error { color: #a23b3b; }
+.prep-reconcile-table .issue-kind-warning { color: #8a6218; }
+.prep-reconcile-table .issue-kind-ok { color: #2d6c46; }
+
 .index-panel { overflow: hidden; margin-bottom: 16px; }
 .index-detection-summary { max-width: 460px; color: #687385; font-size: .8rem; font-weight: 700; text-align: right; line-height: 1.35; }
 .index-detection-summary.success { color: #2d6c46; }
