@@ -1,8 +1,31 @@
-# PDF Binder Tool — browser-only MVP v0.16.0
+# PDF Binder Tool — browser-only MVP v0.17.0
 
 
 
 
+
+## v0.17.0 — shared manifest engine and Build revision output
+
+This is the first lifecycle milestone. Build Binder now creates a reusable, formula-driven prepIndex v3 workbook and revision manifest. Insert, Reorder, Sync, Split and Volumes are not yet migrated to the new engine.
+
+### Workflow
+
+1. Continue importing existing prepIndex v2 workbooks, or import a newly exported v3 workbook. Header-row detection now handles the title row above the actual Binder Manifest headers. For v2, the exact raw basename is recovered if Excel TRIM collapsed repeated spaces, provided that the mapping is unambiguous.
+2. Load PDFs and tabs; the imported workbook remains authoritative. Editing a content description as well as changing order now triggers preparation reconciliation.
+3. If intentionally changing order or descriptions, choose **Export prepIndex draft** to capture the current arrangement. Review the workbook, update Word using Index Output columns B:C, save/reimport the revised workbook and load the revised index PDF. Draft export does not generate a PDF and is marked as draft.
+4. Build. The default **revision ZIP** contains the completed PDF, a prepIndex v3 workbook, `binder-manifest.json` (including actual 1-based page ranges) and `change-log.csv`. Turn off the ZIP checkbox for separate PDF and workbook downloads (browser may prompt to allow multiple downloads). The old Export order to Excel remains available.
+
+### Workbook
+
+- Prep, Index Output, Binder Manifest and Rules are retained; Change Log and Validation are added. The exported workbook is newly generated, not a byte-for-byte copy of the original. Input filenames are basenames only, not full workstation paths; manual display/sort/tie overrides are carried forward when a matching imported record exists. Manual description edits are supported in column V. SheetJS CE writes formulas and cached values but not the original custom visual styling.
+- Final Position (T) and Chronological Rank (R) are independent. By default `Prep!B3` is `Final`, so the workbook preserves actual positions. Change B3 to `Chronological` for chronological output, or edit T to a unique consecutive 1–N sequence. Recalculate and save in Excel before reimport. New inputs in Final mode need an explicit position. Invalid positions are flagged and omitted from output until corrected; the importer checks that the same set of records remains present.
+- Standard filename formats, school year between December and January, month-only before day 1, undated at end, IEP-last tie rule (not IEP NOM), and manual exceptions are supported. Invalid prefixes and duplicate filenames are flagged. Without a prior prepIndex, the app derives metadata from filenames; review nonstandard filenames, and do not interpret an unchecked index as verified.
+- Persistent document IDs are retained across reimports when available; initial IDs identify session records, not cryptographic fingerprints. The change log compares against the imported manifest only; it is not cumulative or tamper-proof. A mismatch override is recorded in the Validation sheet and JSON.
+- ZIP generation uses a snapshot of the order, metadata, tab files and index at Build start. Draft export works even when the Build gate is blocked. To adopt the draft as authority, import it again; it does not silently replace the active manifest.
+
+### Development and verification
+
+`npm test` runs dependency-free Node tests of the shared engine (including formula construction/cached-value round trips with a SheetJS-shaped adapter). `npm install` then `npm run build` verifies the production bundle. Real Excel recalculation and the full browser/SheetJS integration should be smoke-tested locally. The engine lives in `src/manifest-engine.js` and is designed for reuse in upcoming Insert/Reorder/Sync/Volume changes.
 
 ## v0.16.0 — prepIndex v2 authoritative Build workflow
 

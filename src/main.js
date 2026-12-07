@@ -4,6 +4,7 @@ import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFArray, PDFDocument, PDFHexString, PDFName } from 'pdf-lib';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
+import { parsePrepFilename, readPrepWorkbook, createBinderManifest, buildPrepWorkbook } from './manifest-engine.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
@@ -93,6 +94,8 @@ const els = {
   prepReconcileBody: document.querySelector('#prep-reconcile-body'),
   buildOutputName: document.querySelector('#build-output-name'),
   buildDownload: document.querySelector('#build-download'),
+  buildPackage: document.querySelector('#build-package'),
+  exportPrepIndex: document.querySelector('#export-prep-index'),
   buildStatus: document.querySelector('#build-status'),
   buildBody: document.querySelector('#build-body'),
   exportBuildXlsx: document.querySelector('#export-build-xlsx'),
@@ -204,6 +207,7 @@ const splitState = {
 
 const buildState = {
   entries: [],
+  building: false,
   tabFiles: [],
   manifest: null,
   prepIndex: null,
@@ -436,6 +440,8 @@ els.reapplyPrepOrder.addEventListener('click', reapplyPrepIndexOrder);
 els.allowPrepMismatch.addEventListener('change', () => { renderBuildTable(); updateBuildStatusSummary(); });
 els.buildDownload.addEventListener('click', buildAndDownload);
 els.exportBuildXlsx.addEventListener('click', exportBuildXlsx);
+els.exportPrepIndex.addEventListener('click', exportCurrentPrepIndex);
+els.buildPackage.addEventListener('change', () => { els.buildDownload.textContent = els.buildPackage.checked ? 'Build & download revision ZIP' : 'Build & download PDF'; });
 
 els.insertBinder.addEventListener('change', async (event) => {
   const [file] = event.target.files;
@@ -2544,12 +2550,8 @@ function addBuildFiles(files) {
 }
 
 function makeBuildEntry(file) {
-  return {
-    id: makeId(),
-    file,
-    description: humanizeFilename(file.name),
-    date: '',
-  };
+  const parsed = parsePrepFilename(file.name);
+  return { id: makeId(), file, description: parsed.description, date: parsed.type === 'Review' ? '' : parsed.display };
 }
 
 async function addBuildTabFiles(files) {
@@ -3066,7 +3068,8 @@ async function readManifestFile(file) {
 
   if (lower.endsWith('.xlsx') || lower.endsWith('.xls')) {
     const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-    const sheet = workbook.Sheets['Binder Manifest'] || workbook.Sheets.Manifest || workbook.Sheets[workbook.SheetNames[0]];
+    if (workbook.Sheets['Binder Manifest']) return readPrepWorkbook(XLSX, workbook);
+    const sheet = workbook.Sheets.Manifest || workbook.Sheets[workbook.SheetNames[0]];
     if (!sheet) throw new Error('Workbook does not contain a readable worksheet.');
     const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
     if (!rows.length) throw new Error('Manifest worksheet is empty.');
@@ -3158,29 +3161,7 @@ async function readPrepIndexFile(file) {
     throw new Error('prepIndex must be an Excel workbook (.xlsx or .xls).');
   }
   const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-  const sheet = workbook.Sheets['Binder Manifest'];
-  if (!sheet) throw new Error('Workbook does not contain the required “Binder Manifest” sheet from prepIndex v2.');
-  const rows = XLSX.utils.sheet_to_json(sheet, { defval: '', raw: false });
-  const parsed = manifestFromSpreadsheetRows(rows);
-  parsed.sections = parsed.sections
-    .filter((section) => String(section.filename || '').trim())
-    .map((section, index) => ({ ...section, order: numberOrNull(section.order) ?? index + 1 }))
-    .sort((a, b) => a.order - b.order);
-  if (!parsed.sections.length) throw new Error('Binder Manifest does not contain any populated filenames. Open/recalculate the workbook in Excel and save it if the formula output is blank.');
-
-  const filenames = parsed.sections.map((section) => String(section.filename).trim());
-  const duplicateFilenames = findDuplicateNames(filenames);
-  if (duplicateFilenames.length) throw new Error(`Binder Manifest contains duplicate filenames: ${duplicateFilenames.join(', ')}.`);
-  const orderCounts = new Map();
-  parsed.sections.forEach((section) => orderCounts.set(section.order, (orderCounts.get(section.order) || 0) + 1));
-  const duplicateOrders = [...orderCounts.entries()].filter(([, count]) => count > 1).map(([order]) => order);
-  if (duplicateOrders.length) throw new Error(`Binder Manifest contains duplicate Order values: ${duplicateOrders.join(', ')}.`);
-
-  return {
-    ...parsed,
-    schema: 'pdf-binder-tool/prep-index-v2',
-    sourceFile: file.name,
-  };
+  return { ...readPrepWorkbook(XLSX, workbook), sourceFile: file.name };
 }
 
 function clearBuildPrepIndex() {
@@ -3293,6 +3274,13 @@ function getPrepReconciliation() {
   }
 
   sections.forEach((section, index) => {
+    const entry = buildState.entries.find(e => e.file.name === section.filename);
+    if (entry && String(entry.description || '') !== String(section.description || '')) {
+      issues.push({ severity: 'error', check: 'Content description', position: index + 1, expected: section.description, actual: entry.description });
+    }
+    if (entry && String(entry.date || '') !== String(section.date || '')) {
+      issues.push({ severity: 'error', check: 'Content date', position: index + 1, expected: section.date, actual: entry.date });
+    }
     const status = String(section.status || '').trim();
     if (/^review/i.test(status)) {
       issues.push({ severity: 'error', check: 'prepIndex review', position: index + 1, expected: 'Resolved prepIndex status', actual: status });
@@ -3369,7 +3357,7 @@ function renderPrepReconciliation() {
   if (!reconciliation.active) {
     els.prepReconcileSummary.textContent = 'No prepIndex loaded.';
     els.prepReconcileSummary.className = 'validation-summary';
-    els.prepReconcileBody.innerHTML = '<tr><td colspan="4" class="empty-cell">Import prepIndex v2 to enable exact ordering and reconciliation.</td></tr>';
+    els.prepReconcileBody.innerHTML = '<tr><td colspan="4" class="empty-cell">Import prepIndex (v2/v3) to enable exact ordering and reconciliation.</td></tr>';
     return;
   }
 
@@ -3421,6 +3409,7 @@ function applyBuildManifestMetadata() {
     const match = byFilename.get(entry.file.name);
     if (match?.description != null && match.description !== '') entry.description = String(match.description);
     if (match?.date != null && match.date !== '') entry.date = String(match.date);
+    if (match?.documentId) entry.documentId = match.documentId;
   });
 }
 
@@ -3694,12 +3683,13 @@ function renderBuildTable() {
   renderIndexPanel();
   renderPrepReconciliation();
   els.clearBuildTabs.disabled = buildState.tabFiles.length === 0;
-  els.exportBuildXlsx.disabled = buildState.entries.length === 0;
+  els.exportBuildXlsx.disabled = buildState.entries.length === 0 || buildState.building;
+  els.exportPrepIndex.disabled = buildState.entries.length === 0 || buildState.building;
   const tabsEnabled = els.insertBuildTabs.checked;
   const hasEnoughTabs = !tabsEnabled || buildState.tabFiles.length >= buildState.entries.length;
   const indexValidation = getIndexLinkValidation();
   const prepGate = getPrepBuildGate();
-  els.buildDownload.disabled = buildState.entries.length === 0 || !hasEnoughTabs || !indexValidation.ok || !prepGate.ok;
+  els.buildDownload.disabled = buildState.building || buildState.entries.length === 0 || !hasEnoughTabs || !indexValidation.ok || !prepGate.ok;
 
   if (!buildState.entries.length) {
     els.buildBody.innerHTML = '<tr><td colspan="9" class="empty-cell">No content PDFs loaded.</td></tr>';
@@ -3754,6 +3744,10 @@ function renderBuildTable() {
 
     row.querySelector('[data-action="description"]').addEventListener('input', (event) => {
       entry.description = event.target.value;
+      renderPrepReconciliation();
+      const gate = getPrepBuildGate();
+      els.buildDownload.disabled = buildState.building || !hasEnoughTabs || !getIndexLinkValidation().ok || !gate.ok;
+      updateBuildStatusSummary();
     });
     row.querySelector('[data-action="up"]').addEventListener('click', () => moveBuildEntry(index, -1));
     row.querySelector('[data-action="down"]').addEventListener('click', () => moveBuildEntry(index, 1));
@@ -4160,8 +4154,40 @@ function addTopLevelBookmarks(pdfDoc, bookmarks) {
   pdfDoc.catalog.set(PDFName.of('Outlines'), outlinesRef);
 }
 
+function captureBuildRevision(state, gate = getPrepBuildGate()) {
+  const entries = buildState.entries.map(e => ({ ...e }));
+  const tabs = els.insertBuildTabs.checked ? [...buildState.tabFiles] : [];
+  const filename = sanitizePdfFilename(els.buildOutputName.value || 'Rebuilt Binder.pdf');
+  const indexFile = buildState.indexFile;
+  const links = indexFile && els.createIndexLinks.checked ? getBuildActiveIndexLinks().map(r => ({ ...r, rect: [...r.rect] })) : [];
+  const previous = buildState.prepIndex?.sections || [];
+  const manifest = createBinderManifest(entries.map((e,i) => ({
+    filename:e.file.name, description:e.description, date:e.date,
+    documentId:e.documentId || e.id, tabFilename:tabs[i]?.file.name || '',
+  })), previous, {state, source:buildState.prepIndexFileName, binderFilename:filename,
+    validation:{ override:!!gate.override, issues:gate.reconciliation?.issues || [], indexPresent:!!indexFile,
+      indexChecked:gate.reconciliation?.index?.state === 'checked', indexMatches:gate.reconciliation?.index?.state === 'checked' ? gate.reconciliation.index.ok : null, prepIndexImported:!!buildState.prepIndex, indexFilename:indexFile?.name || '' }});
+  return {entries,tabs,filename,indexFile,links,manifest,bookmarks:els.createBuildBookmarks.checked,package:els.buildPackage.checked};
+}
+function prepWorkbookBytes(manifest) {
+  return XLSX.write(buildPrepWorkbook(XLSX,manifest), {type:'array',bookType:'xlsx',compression:true});
+}
+function exportCurrentPrepIndex() {
+  if (!buildState.entries.length || buildState.building) return;
+  try {
+    const {manifest,filename} = captureBuildRevision('draft');
+    downloadBlob(new Blob([prepWorkbookBytes(manifest)], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}), `${stripExtension(filename)} - prepIndex draft.xlsx`);
+    setBuildStatus('Draft prepIndex exported from the current order. Update Word and re-import the workbook to adopt intentional edits. No PDF was built.','success');
+  } catch(error) { setBuildStatus(`Could not export prepIndex: ${friendlyError(error)}`,'error'); }
+}
+function auditCsv(changes) {
+  const keys=['at','operation','filename','documentId','previousPosition','newPosition','previousDescription','newDescription','previousDate','newDate'];
+  const cell=v=>{let t=String(v??'');if(/^[=+@\-\t\r]/.test(t))t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
+  return [keys.join(','),...changes.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\r\n');
+}
+
 async function buildAndDownload() {
-  if (!buildState.entries.length) return;
+  if (!buildState.entries.length || buildState.building) return;
   if (els.insertBuildTabs.checked && buildState.tabFiles.length < buildState.entries.length) {
     updateBuildStatusSummary();
     return;
@@ -4177,8 +4203,13 @@ async function buildAndDownload() {
     return;
   }
 
+  buildState.building = true;
   els.buildDownload.disabled = true;
+  els.exportPrepIndex.disabled = true;
   try {
+    const revision = captureBuildRevision('built', prepGate);
+    const {entries,tabs,indexFile,links,manifest,filename} = revision;
+    const workbookBytes = prepWorkbookBytes(manifest);
     const output = await createOutputPdfDocument();
     const bookmarks = [];
     const contentPageTargets = [];
@@ -4187,36 +4218,38 @@ async function buildAndDownload() {
     let indexLinksCreated = 0;
     let oldIndexLinksRemoved = 0;
 
-    if (buildState.indexFile) {
+    if (indexFile) {
       indexPageStart = output.getPageCount();
-      setBuildStatus(`Adding index: ${buildState.indexFile.name}`);
-      const indexResult = await appendIndexPdfToOutput(output, buildState.indexFile);
+      setBuildStatus(`Adding index: ${indexFile.name}`);
+      const indexResult = await appendIndexPdfToOutput(output, indexFile);
       indexPageCount = indexResult.pageCount;
       oldIndexLinksRemoved = indexResult.removedLinks;
       bookmarks.push({ title: 'INDEX', pageIndex: indexPageStart });
     }
 
-    for (let i = 0; i < buildState.entries.length; i += 1) {
-      const entry = buildState.entries[i];
-      const tabFile = els.insertBuildTabs.checked ? buildState.tabFiles[i] : null;
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      const tabFile = tabs[i] || null;
 
       if (tabFile) {
         const tabPageIndex = output.getPageCount();
+        manifest.sections[i].tabPage = tabPageIndex + 1;
         setBuildStatus(`Adding positional tab ${i + 1}: ${tabFile.file.name}`);
         await appendPdfToOutput(output, tabFile.file);
-        if (els.createBuildBookmarks.checked) {
+        if (revision.bookmarks) {
           bookmarks.push({ title: tabFile.bookmarkTitle || `TAB ${i + 1}`, pageIndex: tabPageIndex });
         }
       }
 
       const contentPageIndex = output.getPageCount();
       contentPageTargets.push(contentPageIndex);
-      setBuildStatus(`Adding content ${i + 1} of ${buildState.entries.length}: ${entry.file.name}`);
+      setBuildStatus(`Adding content ${i + 1} of ${entries.length}: ${entry.file.name}`);
       await appendPdfToOutput(output, entry.file);
+      Object.assign(manifest.sections[i], {startPage:contentPageIndex+1, endPage:output.getPageCount(), pageCount:output.getPageCount()-contentPageIndex});
     }
 
-    if (buildState.indexFile && els.createIndexLinks.checked) {
-      const rows = getBuildActiveIndexLinks();
+    if (indexFile && links.length) {
+      const rows = links;
       setBuildStatus(`Creating ${rows.length} linked index entr${rows.length === 1 ? 'y' : 'ies'}…`);
       rows.forEach((row) => {
         const targetPageIndex = contentPageTargets[row.destinationPosition - 1];
@@ -4236,19 +4269,33 @@ async function buildAndDownload() {
 
     setBuildStatus('Saving rebuilt binder…');
     const bytes = await output.save();
-    const filename = sanitizePdfFilename(els.buildOutputName.value || 'Rebuilt Binder.pdf');
-    downloadBlob(new Blob([bytes], { type: 'application/pdf' }), filename);
+    manifest.pageCount = output.getPageCount();
+    manifest.indexPageCount = indexPageCount;
+    const stem = stripExtension(filename);
+    if (revision.package) {
+      setBuildStatus('Packaging PDF, prepIndex and revision manifest…');
+      const zip = new JSZip();
+      zip.file(filename, bytes);
+      zip.file(`${stem} - prepIndex.xlsx`, workbookBytes);
+      zip.file('binder-manifest.json', JSON.stringify(manifest, null, 2));
+      zip.file('change-log.csv', auditCsv(manifest.changes));
+      downloadBlob(await zip.generateAsync({type:'blob'}), `${stem} - revision.zip`);
+    } else {
+      downloadBlob(new Blob([bytes], {type:'application/pdf'}), filename);
+      downloadBlob(new Blob([workbookBytes], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}), `${stem} - prepIndex.xlsx`);
+    }
     const indexPhrase = indexPageCount
       ? ` with ${indexPageCount} index page${indexPageCount === 1 ? '' : 's'}${indexLinksCreated ? ` and ${indexLinksCreated} linked index entr${indexLinksCreated === 1 ? 'y' : 'ies'}` : ''}`
       : '';
-    const tabPhrase = els.insertBuildTabs.checked ? `, ${buildState.entries.length} positional tab PDF${buildState.entries.length === 1 ? '' : 's'}` : '';
+    const tabPhrase = tabs.length ? `, ${entries.length} positional tab PDF${entries.length === 1 ? '' : 's'}` : '';
     const bookmarkPhrase = bookmarks.length ? `, and ${bookmarks.length} bookmark${bookmarks.length === 1 ? '' : 's'}` : '';
     const cleanupPhrase = oldIndexLinksRemoved ? ` Existing index link annotation${oldIndexLinksRemoved === 1 ? ' was' : 's were'} replaced.` : '';
-    setBuildStatus(`Built ${filename}${indexPhrase}${tabPhrase}${bookmarkPhrase}.${cleanupPhrase}`, 'success');
+    setBuildStatus(`Built ${filename}${indexPhrase}${tabPhrase}${bookmarkPhrase}.${cleanupPhrase} Updated prepIndex included${revision.package ? ' in the revision ZIP' : ' as a separate download'}.`, 'success');
   } catch (error) {
     console.error(error);
     setBuildStatus(`Could not build the binder: ${friendlyError(error)}`, 'error');
   } finally {
+    buildState.building = false;
     renderBuildTable();
   }
 }

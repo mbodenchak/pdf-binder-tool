@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {parsePrepFilename,createBinderManifest,readPrepWorkbook,buildPrepWorkbook} from '../src/manifest-engine.js';
+// Small SheetJS-shaped adapter for testing formula construction and cached values
+// without a browser or installed dependencies. A real XLSX round-trip is optional.
+const col=i=>{let s='';for(i++;i;i=Math.floor((i-1)/26))s=String.fromCharCode(65+(i-1)%26)+s;return s;};
+const fake={utils:{book_new:()=>({Sheets:{},SheetNames:[]}),book_append_sheet:(w,s,n)=>{w.Sheets[n]=s;w.SheetNames.push(n);},aoa_to_sheet:rows=>Object.fromEntries(rows.flatMap((row,i)=>row.map((v,j)=>[`${col(j)}${i+1}`,{v}]))),json_to_sheet:rows=>({rows}),sheet_to_json:(sheet)=>{if(Array.isArray(sheet))return sheet;const end=sheet['!ref'].split(':')[1].match(/([A-Z]+)(\d+)/);let width=0;for(const c of end[1])width=width*26+c.charCodeAt(0)-64;return Array.from({length:+end[2]},(_,i)=>Array.from({length:width},(_,j)=>sheet[`${col(j)}${i+1}`]?.v??''));}}};
+test('filename parsing, leap dates and school-year boundary',()=>{
+  assert.equal(parsePrepFilename('26.11.18 Email at 8^36pm - A_B.pdf').description,'Email at 8:36pm - A/B');
+  assert.equal(parsePrepFilename('24.02.29 MDR.pdf').type,'Exact');
+  assert.equal(parsePrepFilename('25.02.29 MDR.pdf').type,'Review');
+  assert.equal(parsePrepFilename('26.00.00 Report.pdf').type,'Review');
+  const p=x=>parsePrepFilename(x+' Test.pdf').anchor;
+  assert.ok(p('23.12.31')<p('23-24')&&p('23-24')<p('24.01')&&p('24.01')<p('24.01.01'));
+  assert.ok(p('[undated]')>p('26.00.00'));
+});
+test('explicit order, chronological rank, metadata and stable IDs survive reimport',()=>{
+  const entries=[{filename:'26.04.15 IEP (Reeval).pdf',documentId:'a'},{filename:'26.04.15 MDR.pdf',documentId:'b'},{filename:'26.04.15 IEP NOM  for 5_12.pdf',documentId:'c'}];
+  const m=createBinderManifest(entries);assert.deepEqual(m.sections.map(r=>r.order),[1,2,3]);assert.deepEqual(m.sections.map(r=>r.chronologicalRank),[3,1,2]);
+  const w=buildPrepWorkbook(fake,m);const again=readPrepWorkbook(fake,w);
+  assert.deepEqual(again.sections.map(r=>[r.filename,r.documentId]),entries.map(r=>[r.filename,r.documentId]));
+  assert.equal(w.Sheets.Prep.W5.v,1);assert.equal(w.Sheets.Prep.R5.v,3);assert.equal(w.Sheets['Index Output'].B4.v,'IEP (Reeval)');
+  const changed=createBinderManifest([entries[2],entries[0],entries[1]],again.sections);assert.equal(changed.sections[0].documentId,'c');assert.equal(changed.changes.length,3);
+});
+test('v2 title row and exact filename recovery, manual override retention',()=>{
+  const w={Sheets:{'Binder Manifest':[['Title'],['Order','Filename','Description','Date','Status'],[1,'26.00.00 My File.pdf','My File','11/30/2025','OVERRIDE DATE']],Prep:[['Title'],[],[],['Raw Path / Filename','Filename','Description','Display Date','Manual Sort Date','Manual Display Override','Manual Tie Priority','Status'],['"C:\\Folder\\26.00.00 My  File.pdf"','26.00.00 My File.pdf','My File','11/30/2025',45991,'11/30/2025',12,'OVERRIDE DATE']]}};
+  const p=readPrepWorkbook(fake,w);assert.equal(p.sections[0].filename,'26.00.00 My  File.pdf');assert.equal(p.sections[0].manualTie,12);
+  const m=createBinderManifest([{filename:p.sections[0].filename,description:'My File',date:'11/30/2025'}],p.sections);assert.equal(m.sections[0].manualSort,45991);assert.equal(m.sections[0].status,'OVERRIDE DATE');
+});
+test('reject stale final order and duplicate filenames',()=>{
+  const m=createBinderManifest([{filename:'26.01.01 A.pdf'},{filename:'26.01.01 B.pdf'}]);const w=buildPrepWorkbook(fake,m);w.Sheets.Prep.T5.v=2;assert.throws(()=>readPrepWorkbook(fake,w),/Final position/);
+  const bad=createBinderManifest([{filename:'26.01.01 A.pdf'},{filename:'26.01.01 A.pdf'}]);assert.throws(()=>readPrepWorkbook(fake,buildPrepWorkbook(fake,bad)),/Duplicate/);
+});
+test('formula parentheses balanced and no missing cache values',()=>{
+  const w=buildPrepWorkbook(fake,createBinderManifest([{filename:'26.01.01 A.pdf'}]));for(const sheet of Object.values(w.Sheets))for(const cell of Object.values(sheet)){if(!cell?.f)continue;let level=0,quoted=false;for(const c of cell.f){if(c==='"')quoted=!quoted;if(!quoted){if(c==='(')level++;if(c===')')level--;assert.ok(level>=0,cell.f);}}assert.equal(level,0,cell.f);assert.notEqual(cell.v,undefined);}
+});

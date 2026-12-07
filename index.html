@@ -166,7 +166,7 @@
             </label>
             <button id="clear-build-index" disabled>Clear index</button>
             <label class="file-button prep-file-button">
-              Import prepIndex v2
+              Import prepIndex (v2/v3)
               <input id="build-prep-index" type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden />
             </label>
             <button id="clear-build-prep-index" disabled>Clear prepIndex</button>
@@ -190,7 +190,8 @@
               Output
               <input id="build-output-name" type="text" value="Rebuilt Binder.pdf" />
             </label>
-            <button id="build-download" class="primary" disabled>Build &amp; download PDF</button>
+            <label class="inline-check"><input id="build-package" type="checkbox" checked /> Include PDF, prepIndex, manifest and change log in ZIP</label>
+            <button id="build-download" class="primary" disabled>Build &amp; download revision ZIP</button>
             <span id="build-status" class="status">Add content PDFs in the order you want, or import a manifest.</span>
           </div>
 
@@ -198,7 +199,7 @@
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Preparation check</h2>
-                <p>prepIndex v2 is authoritative when loaded. Content PDFs are exact-matched by filename and ordered from the Binder Manifest sheet. If an index PDF is also loaded, its detected Description/Date rows are checked against the same manifest before Build is allowed.</p>
+                <p>prepIndex is authoritative when loaded. Content PDFs are exact-matched by filename and ordered from the Binder Manifest sheet. If an index PDF is also loaded, its detected Description/Date rows are checked against the same manifest before Build is allowed.</p>
               </div>
               <div class="manifest-actions">
                 <button id="reapply-prep-order" type="button" disabled>Reapply prepIndex order</button>
@@ -222,7 +223,7 @@
                   </tr>
                 </thead>
                 <tbody id="prep-reconcile-body">
-                  <tr><td colspan="4" class="empty-cell">Import prepIndex v2 to enable exact ordering and reconciliation.</td></tr>
+                  <tr><td colspan="4" class="empty-cell">Import prepIndex (v2/v3) to enable exact ordering and reconciliation.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -261,6 +262,7 @@
                 <p>Drag content rows to reorder them, or edit an Order number and press Enter to move that PDF directly to a new position. Tabs stay positional. A supplied index becomes the first bookmark named INDEX; when tab bookmark creation is enabled, each tab follows as a top-level bookmark. Generated bookmarks and index links open their destination using Fit Page.</p>
               </div>
               <div class="manifest-actions">
+                <button id="export-prep-index" disabled>Export prepIndex draft</button>
                 <button id="export-build-xlsx" disabled>Export order to Excel</button>
               </div>
             </div>
