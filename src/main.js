@@ -5,6 +5,7 @@ import { PDFArray, PDFDocument, PDFHexString, PDFName } from 'pdf-lib';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { parsePrepFilename, readPrepWorkbook, createBinderManifest, buildPrepWorkbook } from './manifest-engine.js';
+import { compareContentIndex, reconciliationSignature } from './build-reconciliation.js';
 import { recoverInsertRecord, compareInsertIndex, createInsertRevision, proposeChronologicalInsert, planInsertOperations } from './insert-manifest.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
@@ -221,6 +222,8 @@ const buildState = {
   manifest: null,
   prepIndex: null,
   prepIndexFileName: '',
+  indexRevision: 0,
+  issueSignature: null,
   draggedEntryId: null,
   indexFile: null,
   indexInfo: null,
@@ -424,6 +427,8 @@ els.buildIndex.addEventListener('change', async (event) => {
   event.target.value = '';
 });
 els.clearBuildIndex.addEventListener('click', () => {
+  buildState.indexRevision++;
+  els.allowPrepMismatch.checked = false;
   buildState.indexFile = null;
   buildState.indexInfo = null;
   buildState.indexLoading = false;
@@ -2648,6 +2653,8 @@ async function loadBuildIndex(file) {
     return;
   }
 
+  const revision = ++buildState.indexRevision;
+  els.allowPrepMismatch.checked = false;
   buildState.indexFile = file;
   buildState.indexInfo = null;
   buildState.manualIndexMappings = null;
@@ -2672,6 +2679,7 @@ async function loadBuildIndex(file) {
       rows.push(...pageRows);
     }
 
+    if (revision !== buildState.indexRevision) return;
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     buildState.indexInfo = {
       pageCount: pdf.numPages,
@@ -2679,6 +2687,7 @@ async function loadBuildIndex(file) {
       existingLinkRectsUsed,
     };
   } catch (error) {
+    if (revision !== buildState.indexRevision) return;
     console.error(`Could not analyze index ${file.name}.`, error);
     buildState.indexInfo = {
       pageCount: 0,
@@ -2694,6 +2703,7 @@ async function loadBuildIndex(file) {
         console.warn(`Could not fully release PDF.js resources for ${file.name}.`, cleanupError);
       }
     }
+    if (revision !== buildState.indexRevision) return;
     buildState.indexLoading = false;
     renderIndexPanel();
     renderBuildTable();
@@ -3023,7 +3033,8 @@ function renderIndexPanel() {
     : '';
   const manualNote = manualLinks != null ? ` Manual mapping applied: ${manualLinks.length} active link${manualLinks.length === 1 ? '' : 's'}.` : '';
   els.indexDetectionSummary.textContent = `${buildState.indexFile.name} — ${info.pageCount} page${info.pageCount === 1 ? '' : 's'}, ${info.rows.length} numbered row${info.rows.length === 1 ? '' : 's'} detected.${reusedNote}${manualNote}`;
-  els.indexDetectionSummary.className = `index-detection-summary${validation.ok || !els.createIndexLinks.checked ? ' success' : ' error'}`;
+  const direct = getPrepReconciliation().direct;
+  els.indexDetectionSummary.className = `index-detection-summary${direct.ok && (validation.ok || !els.createIndexLinks.checked) ? ' success' : ' error'}`;
 
   const displayLinks = getBuildActiveIndexLinks();
   if (!displayLinks.length) {
@@ -3038,13 +3049,16 @@ function renderIndexPanel() {
     const destination = entry
       ? `Position ${position} — ${entry.description || entry.file.name}`
       : `No content PDF at position ${position}`;
+    const verdict = !entry ? 'mismatch' : manualLinks != null ? 'review' : direct.rowChecks.get(position) || 'review';
     const tr = document.createElement('tr');
+    tr.className = `index-row-${verdict}`;
+    const verdictLabel = verdict === 'match' ? 'Metadata matches' : verdict === 'mismatch' ? 'MISMATCH' : 'REVIEW';
     tr.innerHTML = `
       <td>${row.originalNumber || row.number || `M${index + 1}`}</td>
       <td>${row.pageIndex + 1}</td>
       <td>${escapeHtml(row.description || '')}</td>
       <td>${escapeHtml(row.date || '')}</td>
-      <td class="${entry ? 'index-destination' : 'index-destination missing'}">${escapeHtml(destination)}</td>
+      <td class="index-destination ${verdict}">${escapeHtml(destination)}<span class="index-verdict">${verdictLabel}</span></td>
     `;
     els.indexLinkBody.append(tr);
   });
@@ -3166,6 +3180,7 @@ async function importBuildPrepIndex(event) {
     updateBuildStatusSummary();
 
     const reconciliation = getPrepReconciliation();
+    if (reconciliation.blocking) return; // keep the blocking Preparation check message
     const exact = reconciliation.content.exactMatches;
     const total = reconciliation.content.expectedCount;
     setBuildStatus(`prepIndex loaded. ${exact} of ${total} manifest filename${total === 1 ? '' : 's'} currently exact-match loaded PDFs.${reconciliation.content.orderMatches ? ' Content order matches the manifest.' : ' Use Reapply prepIndex order after all PDFs are loaded if needed.'}`, reconciliation.blocking ? 'error' : 'success');
@@ -3203,6 +3218,7 @@ function reapplyPrepIndexOrder() {
   renderBuildTable();
   updateBuildStatusSummary();
   const reconciliation = getPrepReconciliation();
+  if (reconciliation.blocking) return;
   setBuildStatus(reconciliation.content.orderMatches
     ? `Reapplied ${buildState.prepIndexFileName || 'prepIndex'} order to the loaded content PDFs.`
     : 'Reapplied all currently matchable prepIndex filenames. Missing/extra PDFs still need review.', reconciliation.content.orderMatches ? 'success' : 'error');
@@ -3240,7 +3256,7 @@ function prepIndexDatesMatch(expected, actual) {
   return a === b;
 }
 
-function getPrepReconciliation() {
+function getManifestOnlyReconciliation() {
   const prep = buildState.prepIndex;
   if (!prep?.sections?.length) {
     return {
@@ -3362,52 +3378,68 @@ function getPrepReconciliation() {
   };
 }
 
+function getPrepReconciliation() {
+  const manifest = getManifestOnlyReconciliation();
+  const issues = [...manifest.issues];
+  let direct = {state:'not-loaded',ok:true,issues:[],rowChecks:new Map()};
+  if (buildState.indexFile) {
+    if (buildState.indexLoading) direct = {...direct,state:'loading',ok:false,issues:[{scope:'content-index',severity:'error',check:'Index analysis',position:'',expected:'Completed analysis',actual:'Still analyzing'}]};
+    else if (!buildState.indexInfo || buildState.indexInfo.error) direct = {...direct,state:'unreadable',ok:false,issues:[{scope:'content-index',severity:'error',check:'Index analysis',position:'',expected:'Readable index',actual:buildState.indexInfo?.error || 'No analysis result'}]};
+    else {
+      direct = {...compareContentIndex(buildState.entries,buildState.indexInfo.rows || []),state:'checked'};
+      const manual = getManualActiveLinks('build');
+      if (manual != null && els.createIndexLinks.checked) {
+        direct.issues.push({scope:'content-index',severity:'warning',check:'Manual link review',position:'',expected:'Confirm all manually assigned destinations',actual:'Manual mappings are not automatically verified against numbered rows.'});
+        direct.ok=false;
+      }
+    }
+    issues.push(...direct.issues);
+  }
+  return {...manifest, direct, issues, blocking:issues.length>0,
+    index:buildState.indexFile?{state:direct.state,ok:direct.ok && manifest.index.ok,mismatches:issues.filter(i=>i.scope==='content-index'||i.check.startsWith('Index')).length}:manifest.index};
+}
+
 function getPrepBuildGate() {
   const reconciliation = getPrepReconciliation();
-  if (!reconciliation.active || !reconciliation.blocking) return { ok: true, reconciliation };
-  if (els.allowPrepMismatch.checked) return { ok: true, override: true, reconciliation };
-  return { ok: false, reconciliation, message: 'prepIndex reconciliation found unresolved mismatches. Review the Preparation check, reapply the manifest order, update the index, or explicitly enable the override.' };
+  const signature = reconciliationSignature({revision:buildState.indexRevision,entries:buildState.entries,
+    prep:buildState.prepIndex?.sections,rows:buildState.indexInfo?.rows,manual:getManualMappingsForMode('build'),issues:reconciliation.issues});
+  if (buildState.issueSignature !== signature) {
+    buildState.issueSignature = signature;
+    els.allowPrepMismatch.checked = false;
+  }
+  if (buildState.indexLoading) return {ok:false,reconciliation,message:'Index analysis is still running.'};
+  if (!reconciliation.blocking) return {ok:true,reconciliation};
+  if (els.allowPrepMismatch.checked) return {ok:true,override:true,reconciliation};
+  return {ok:false,reconciliation,message:'Preparation check found unresolved index/content or prepIndex discrepancies. Correct the order/metadata, replace the index, or explicitly enable the override.'};
 }
 
 function renderPrepReconciliation() {
-  const reconciliation = getPrepReconciliation();
+  const gate = getPrepBuildGate();
+  const reconciliation = gate.reconciliation;
   els.clearBuildPrepIndex.disabled = !reconciliation.active;
   els.reapplyPrepOrder.disabled = !reconciliation.active || !buildState.entries.length;
-  els.allowPrepMismatch.disabled = !reconciliation.active || !reconciliation.blocking;
+  els.allowPrepMismatch.disabled = !reconciliation.blocking || buildState.indexLoading;
   if (!reconciliation.blocking) els.allowPrepMismatch.checked = false;
-
-  if (!reconciliation.active) {
-    els.prepReconcileSummary.textContent = 'No prepIndex loaded.';
-    els.prepReconcileSummary.className = 'validation-summary';
-    els.prepReconcileBody.innerHTML = '<tr><td colspan="4" class="empty-cell">Import prepIndex (v2/v3) to enable exact ordering and reconciliation.</td></tr>';
-    return;
-  }
-
   const content = reconciliation.content;
-  let indexPhrase = 'No index PDF loaded yet.';
-  if (buildState.indexFile) {
-    indexPhrase = reconciliation.index.ok
-      ? `Index matches ${content.expectedCount} manifest row${content.expectedCount === 1 ? '' : 's'}.`
-      : 'Index does not reconcile with prepIndex.';
-  }
-  const override = reconciliation.blocking && els.allowPrepMismatch.checked ? ' Override enabled.' : '';
-  els.prepReconcileSummary.textContent = `${buildState.prepIndexFileName || 'prepIndex'} — ${content.exactMatches}/${content.expectedCount} exact filenames loaded; ${content.orderMatches ? 'content order matches' : 'content order needs review'}. ${indexPhrase}${override}`;
-  els.prepReconcileSummary.className = `validation-summary ${reconciliation.blocking && !els.allowPrepMismatch.checked ? 'error' : 'success'}`;
-
-  if (!reconciliation.issues.length) {
-    const indexStatus = buildState.indexFile ? 'Index Description/Date rows match prepIndex.' : 'Add the finished index PDF for the final index/content check.';
-    els.prepReconcileBody.innerHTML = `
-      <tr><td class="issue-kind-ok">Content filenames/order</td><td>1–${content.expectedCount}</td><td>prepIndex Binder Manifest</td><td>Exact match</td></tr>
-      <tr><td class="issue-kind-ok">Index</td><td></td><td>prepIndex descriptions/dates</td><td>${escapeHtml(indexStatus)}</td></tr>`;
-    return;
-  }
-
-  els.prepReconcileBody.innerHTML = reconciliation.issues.map((issue) => `
+  const manifestPhrase = reconciliation.active
+    ? `${buildState.prepIndexFileName || 'prepIndex'} — ${content.exactMatches}/${content.expectedCount} exact filenames loaded; ${content.orderMatches ? 'manifest order matches' : 'manifest order needs review'}.`
+    : 'No prepIndex — current PDF metadata used.';
+  const direct = reconciliation.direct;
+  const indexPhrase = !buildState.indexFile ? 'No index PDF loaded; index not checked.'
+    : direct.state==='loading' ? 'Analyzing index…'
+    : reconciliation.index.ok ? `Index matches ${buildState.entries.length} content positions${reconciliation.active?' and prepIndex':''}.`
+    : 'Index/content or manifest index check needs review.';
+  els.prepReconcileSummary.textContent = `${manifestPhrase} ${indexPhrase}${gate.override?' Override enabled — not verified.':''}`;
+  els.prepReconcileSummary.className = `validation-summary ${reconciliation.blocking?(gate.override?'warning':'error'):buildState.indexFile?'success':''}`;
+  const checks=[];
+  if (reconciliation.active && content.orderMatches && !reconciliation.issues.some(i=>i.scope!=='content-index'&&!i.check.startsWith('Index'))) checks.push({severity:'ok',check:'Content filenames/order',position:`1–${content.expectedCount}`,expected:'prepIndex Binder Manifest',actual:'Exact match'});
+  if (buildState.indexFile && direct.ok && direct.state==='checked') checks.push({severity:'ok',check:'Index / content metadata',position:`1–${buildState.entries.length}`,expected:'Numbered index descriptions/dates',actual:'Match by position (metadata only)'});
+  if (!buildState.indexFile) checks.push({severity:'warning',check:'Index not checked',position:'',expected:'Index PDF (optional)',actual:'No index loaded'});
+  checks.push(...reconciliation.issues);
+  els.prepReconcileBody.innerHTML = checks.map(issue => `
     <tr class="issue-${issue.severity}">
       <td class="issue-kind-${issue.severity}">${escapeHtml(issue.check)}</td>
-      <td>${escapeHtml(issue.position)}</td>
-      <td>${escapeHtml(issue.expected)}</td>
-      <td>${escapeHtml(issue.actual)}</td>
+      <td>${escapeHtml(issue.position)}</td><td>${escapeHtml(issue.expected)}</td><td>${escapeHtml(issue.actual)}</td>
     </tr>`).join('');
 }
 
@@ -3737,7 +3769,7 @@ function renderBuildTable() {
       <td><input class="build-order-input" type="number" min="1" max="${buildState.entries.length}" value="${index + 1}" title="Type a new position and press Enter" aria-label="Content position" /></td>
       <td>${tabCell}</td>
       <td><input class="build-description-input" data-action="description" value="${escapeAttr(entry.description)}" /></td>
-      <td>${escapeHtml(entry.date || '')}</td>
+      <td><input class="build-date-input" data-action="date" value="${escapeAttr(entry.date || '')}" placeholder="Review date" aria-label="Display date" /></td>
       <td>${escapeHtml(entry.file.name)}</td>
       <td>${formatBytes(entry.file.size)}</td>
       <td>
@@ -3764,13 +3796,15 @@ function renderBuildTable() {
       }
     });
 
-    row.querySelector('[data-action="description"]').addEventListener('input', (event) => {
-      entry.description = event.target.value;
+    const refreshMetadataCheck = () => {
+      renderIndexPanel();
       renderPrepReconciliation();
       const gate = getPrepBuildGate();
       els.buildDownload.disabled = buildState.building || !hasEnoughTabs || !getIndexLinkValidation().ok || !gate.ok;
       updateBuildStatusSummary();
-    });
+    };
+    row.querySelector('[data-action="description"]').addEventListener('input', event => { entry.description=event.target.value; refreshMetadataCheck(); });
+    row.querySelector('[data-action="date"]').addEventListener('input', event => { entry.date=event.target.value; refreshMetadataCheck(); });
     row.querySelector('[data-action="up"]').addEventListener('click', () => moveBuildEntry(index, -1));
     row.querySelector('[data-action="down"]').addEventListener('click', () => moveBuildEntry(index, 1));
     row.querySelector('[data-action="remove"]').addEventListener('click', () => {
@@ -3867,14 +3901,16 @@ function updateBuildStatusSummary() {
     setBuildStatus(prepGate.message, 'error');
     return;
   }
-  const prepOverrideNote = prepGate.override ? ' prepIndex mismatch override is enabled.' : '';
+  const prepOverrideNote = prepGate.override ? ' Preparation mismatch override is enabled; index not verified.' : '';
   const indexValidation = getIndexLinkValidation();
   if (!indexValidation.ok) {
     setBuildStatus(indexValidation.message, 'error');
     return;
   }
   const indexNote = buildState.indexFile
-    ? els.createIndexLinks.checked
+    ? prepGate.override && !prepGate.reconciliation.index.ok && els.createIndexLinks.checked && getManualActiveLinks('build') == null
+      ? ' Automatic index links will be omitted because the index is not verified.'
+      : els.createIndexLinks.checked
       ? ` The ${buildState.indexInfo?.pageCount || 0}-page index will be inserted first with ${buildState.indexInfo?.rows?.length || 0} Description link${buildState.indexInfo?.rows?.length === 1 ? '' : 's'}.`
       : ` The ${buildState.indexInfo?.pageCount || 0}-page index will be inserted first without creating new links.`
     : '';
@@ -4181,15 +4217,16 @@ function captureBuildRevision(state, gate = getPrepBuildGate()) {
   const tabs = els.insertBuildTabs.checked ? [...buildState.tabFiles] : [];
   const filename = sanitizePdfFilename(els.buildOutputName.value || 'Rebuilt Binder.pdf');
   const indexFile = buildState.indexFile;
-  const links = indexFile && els.createIndexLinks.checked ? getBuildActiveIndexLinks().map(r => ({ ...r, rect: [...r.rect] })) : [];
+  const suppressAutoLinks = !!indexFile && els.createIndexLinks.checked && !!gate.override && !gate.reconciliation.index.ok && getManualActiveLinks('build') == null;
+  const links = indexFile && els.createIndexLinks.checked && !suppressAutoLinks ? getBuildActiveIndexLinks().map(r => ({ ...r, rect: [...r.rect] })) : [];
   const previous = buildState.prepIndex?.sections || [];
   const manifest = createBinderManifest(entries.map((e,i) => ({
     filename:e.file.name, description:e.description, date:e.date,
     documentId:e.documentId || e.id, tabFilename:tabs[i]?.file.name || '',
   })), previous, {state, source:buildState.prepIndexFileName, binderFilename:filename,
     validation:{ override:!!gate.override, issues:gate.reconciliation?.issues || [], indexPresent:!!indexFile,
-      indexChecked:gate.reconciliation?.index?.state === 'checked', indexMatches:gate.reconciliation?.index?.state === 'checked' ? gate.reconciliation.index.ok : null, prepIndexImported:!!buildState.prepIndex, indexFilename:indexFile?.name || '' }});
-  return {entries,tabs,filename,indexFile,links,manifest,bookmarks:els.createBuildBookmarks.checked,package:els.buildPackage.checked};
+      indexChecked:gate.reconciliation?.index?.state === 'checked', indexMatches:gate.reconciliation?.index?.state === 'checked' ? gate.reconciliation.index.ok : null, prepIndexImported:!!buildState.prepIndex, indexFilename:indexFile?.name || '', automaticLinksSuppressed:suppressAutoLinks }});
+  return {entries,tabs,filename,indexFile,links,manifest,suppressAutoLinks,bookmarks:els.createBuildBookmarks.checked,package:els.buildPackage.checked};
 }
 function prepWorkbookBytes(manifest) {
   return XLSX.write(buildPrepWorkbook(XLSX,manifest), {type:'array',bookType:'xlsx',compression:true});
@@ -4311,8 +4348,9 @@ async function buildAndDownload() {
       : '';
     const tabPhrase = tabs.length ? `, ${entries.length} positional tab PDF${entries.length === 1 ? '' : 's'}` : '';
     const bookmarkPhrase = bookmarks.length ? `, and ${bookmarks.length} bookmark${bookmarks.length === 1 ? '' : 's'}` : '';
-    const cleanupPhrase = oldIndexLinksRemoved ? ` Existing index link annotation${oldIndexLinksRemoved === 1 ? ' was' : 's were'} replaced.` : '';
-    setBuildStatus(`Built ${filename}${indexPhrase}${tabPhrase}${bookmarkPhrase}.${cleanupPhrase} Updated prepIndex included${revision.package ? ' in the revision ZIP' : ' as a separate download'}.`, 'success');
+    const suppressionNote = revision.suppressAutoLinks ? ' Automatic index links omitted because the index was not verified.' : '';
+    const cleanupPhrase = oldIndexLinksRemoved ? ` Existing index link annotation${oldIndexLinksRemoved === 1 ? ' was' : 's were'} ${revision.suppressAutoLinks ? 'removed' : 'replaced'}.` : '';
+    setBuildStatus(`Built ${filename}${indexPhrase}${tabPhrase}${bookmarkPhrase}.${cleanupPhrase}${suppressionNote} Updated prepIndex included${revision.package ? ' in the revision ZIP' : ' as a separate download'}.`, 'success');
   } catch (error) {
     console.error(error);
     setBuildStatus(`Could not build the binder: ${friendlyError(error)}`, 'error');
@@ -4356,7 +4394,7 @@ function exportBuildXlsx() {
     ['Detected index rows', buildState.indexInfo?.rows?.length || ''],
     ['prepIndex source', buildState.prepIndexFileName || ''],
     ['prepIndex authoritative', buildState.prepIndex?.sections?.length ? 'Yes' : 'No'],
-    ['prepIndex mismatch override', buildState.prepIndex?.sections?.length && els.allowPrepMismatch.checked ? 'Yes' : 'No'],
+    ['Preparation mismatch override', getPrepBuildGate().override ? 'Yes' : 'No'],
   ]);
   configSheet['!cols'] = [{ wch: 22 }, { wch: 70 }];
   XLSX.utils.book_append_sheet(workbook, configSheet, 'Binder Settings');

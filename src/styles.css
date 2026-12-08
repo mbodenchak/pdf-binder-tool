@@ -430,3 +430,11 @@ td input { width: 100%; min-width: 130px; border: 1px solid #ccd4df; border-radi
 
 .app-footer { display:flex; justify-content:space-between; padding:8px 2px 0; font-size:.72rem; color:#687385; }
 .insert-operations-table input[data-action="date"], .insert-operations-table input[data-action="sort-date"] { min-width: 120px; width: 130px; }
+
+/* Index/content reconciliation */
+.index-table tr.index-row-mismatch { background: #fff1f1; }
+.index-table tr.index-row-review { background: #fff8e8; }
+.index-destination.mismatch { color: #a23b3b; }
+.index-destination.review { color: #8a6218; }
+.index-verdict { display:block; font-size:.72rem; font-weight:700; }
+.build-date-input { width: 120px; max-width:100%; }

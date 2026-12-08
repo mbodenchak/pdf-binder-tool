@@ -1,8 +1,24 @@
-# PDF Binder Tool — browser-only MVP v0.18.0
+# PDF Binder Tool — browser-only MVP v0.18.1
 
 
 
 
+
+## v0.18.1 — Independent Build Binder index reconciliation
+
+- Preparation check now compares detected index descriptions and dates directly against the current content PDF order, with or without prepIndex. Imported prepIndex still adds authoritative exact-filename, order and metadata checks. Matching descriptions/dates are not proof of document contents.
+- Same-count row swaps, date mismatches, missing/extra/duplicate index numbers, unknown dates and indistinguishable metadata require review. The Index & links table explicitly marks Match, MISMATCH or REVIEW. Metadata comes from filenames initially, or imported/user-edited values; the tool does not verify document content or silently change order from the index.
+- The Final binder order table now allows editing display dates as well as descriptions. Correct these against the actual source documents, not merely to force a match. Export the draft workbook and reimport it to adopt intentional changes when a prepIndex is active.
+- Ordinary Build is blocked while discrepancies remain, even if index linking is unchecked. A mismatch override is explicit and resets when the index, order, metadata or manual mappings change. Loading an index cannot be overridden while analysis is in progress. If a new index replaces one still being analyzed, stale results are ignored. Automatic links are omitted on an overridden unverified index; manual mappings remain available with explicit review. Existing structural link checks still apply (turn off automatic linking or use valid manual mappings for atypical indexes).
+- Revision validation records index/content issues and whether automatic links were suppressed. No prepIndex is required to run the check; partial workbook recovery and Reorder/Sync lifecycle integration remain future milestones.
+
+### Updating an existing Git repository
+
+This archive is a source overlay, not a replacement for the entire repository. Keep your existing `.git`, `.github`, and especially **package-lock.json**. No dependency declarations changed from v0.18.0; only the package version changed. The working lockfile generated locally after v0.18.0 deployment is not included in the supplied source archive, so do not delete it. After copying the release over your existing repo, run `npm install --package-lock-only`, `npm ci`, `npm test`, `npm run build`, and commit the changes including the synchronized lockfile. Do not use a copy command that deletes destination-only files.
+
+### Verification
+
+18 dependency-free automated tests pass, including seven new Build reconciliation tests. Chromium smoke testing with simulated parsed index rows verifies the actual UI gate, red mismatch rows, override reset, suppressed links, metadata edits, reordering and clearing the index. A complete production bundle and real PDF/XLSX round trip still require local verification with the installed dependencies.
 
 ## v0.18.0 — Insert Documents manifest lifecycle and compact workspace
 

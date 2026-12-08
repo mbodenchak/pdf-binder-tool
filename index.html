@@ -190,7 +190,7 @@
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Preparation check</h2>
-                <p>prepIndex is authoritative when loaded. Content PDFs are exact-matched by filename and ordered from the Binder Manifest sheet. If an index PDF is also loaded, its detected Description/Date rows are checked against the same manifest before Build is allowed.</p>
+                <p>Index descriptions and dates are checked against the current PDF order even without prepIndex. An imported prepIndex adds exact filename, order and metadata checks.</p>
               </div>
               <div class="manifest-actions">
                 <button id="reapply-prep-order" type="button" disabled>Reapply prepIndex order</button>
@@ -200,7 +200,7 @@
             <div class="prep-override-row">
               <label class="inline-check">
                 <input id="allow-prep-mismatch" type="checkbox" disabled />
-                Allow build despite unresolved prepIndex/index mismatch
+                Allow build despite unresolved discrepancies (unverified automatic links omitted)
               </label>
             </div>
             <div class="table-wrap">
@@ -214,7 +214,7 @@
                   </tr>
                 </thead>
                 <tbody id="prep-reconcile-body">
-                  <tr><td colspan="4" class="empty-cell">Import prepIndex (v2/v3) to enable exact ordering and reconciliation.</td></tr>
+                  <tr><td colspan="4" class="empty-cell">Load content PDFs and an index PDF to check their order. prepIndex is optional.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -655,7 +655,7 @@
         </section>
 
       </main>
-      <footer class="app-footer">PDF Binder Tool <span>v0.18.0</span></footer>
+      <footer class="app-footer">PDF Binder Tool <span>v0.18.1</span></footer>
     </div>
 
 
