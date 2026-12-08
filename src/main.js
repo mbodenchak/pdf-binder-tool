@@ -335,7 +335,7 @@ const manualIndexState = {
 els.modeTabs.forEach((tab) => {
   tab.addEventListener('click', () => {
     const mode = tab.dataset.mode;
-    els.modeTabs.forEach((item) => item.classList.toggle('active', item === tab));
+    els.modeTabs.forEach((item) => { item.classList.toggle('active', item === tab); item.setAttribute('aria-pressed', String(item === tab)); });
     document.querySelector('#prepare-mode').classList.toggle('active', mode === 'prepare');
     els.splitMode.classList.toggle('active', mode === 'split');
     els.buildMode.classList.toggle('active', mode === 'build');
@@ -3544,6 +3544,21 @@ function getPrepBuildGate() {
   return {ok:false,reconciliation,message:'Preparation check found unresolved index/content or prepIndex discrepancies. Correct the order/metadata, replace the index, or explicitly enable the override.'};
 }
 
+// Presentation only: opening or closing details never affects validation or build gates.
+function showValidationDetails(bodyId, issues, ready = false) {
+  const details = document.getElementById(`${bodyId}-details`);
+  if (!details) return;
+  const count = issues.length;
+  const signature = JSON.stringify(issues);
+  const state = count ? 'issues' : ready ? 'clear' : 'pending';
+  if (details.dataset.issueSignature !== signature || details.dataset.state !== state) {
+    details.open = count > 0;
+    details.dataset.issueSignature = signature;
+  }
+  details.dataset.state = state;
+  details.querySelector('summary').textContent = count ? `Validation details — ${count} issue${count === 1 ? '' : 's'}` : ready ? 'Validation details — no unresolved issues' : 'Validation details — not fully checked';
+}
+
 function renderPrepReconciliation() {
   const gate = getPrepBuildGate();
   const reconciliation = gate.reconciliation;
@@ -3573,6 +3588,7 @@ function renderPrepReconciliation() {
       <td class="issue-kind-${issue.severity}">${escapeHtml(issue.check)}</td>
       <td>${escapeHtml(issue.position)}</td><td>${escapeHtml(issue.expected)}</td><td>${escapeHtml(issue.actual)}</td>
     </tr>`).join('');
+  showValidationDetails('prep-reconcile-body', reconciliation.issues, direct.state==='checked' && reconciliation.index.ok && !reconciliation.blocking);
 }
 
 function applyBuildManifestOrder() {
@@ -4837,6 +4853,7 @@ function renderInsertPreparation(plan,prep) {
   const index=prep.indexChecked?(prep.indexMatches?'Final index matches proposed metadata.':'Final index differs from proposed metadata; upload the revised PDF.'):'Final index not checked.';
   els.insertPrepSummary.textContent=[source,recovered?`${recovered} original filename(s) unknown.`:'',...prep.source.hard,loaded?index:''].filter(Boolean).join(' ');
   els.insertPrepIssues.innerHTML=prep.issues.length?prep.issues.map(i=>`<tr><td>${escapeHtml(String(i.check))}</td><td>${escapeHtml(String(i.position??''))}</td><td>${escapeHtml(String(i.expected??''))}</td><td>${escapeHtml(String(i.actual??''))}</td></tr>`).join(''):'<tr><td colspan="4" class="empty-cell">No unresolved preparation issues detected.</td></tr>';
+  showValidationDetails('insert-prep-issues', [...prep.source.hard,...prep.issues], loaded && prep.indexChecked && prep.indexMatches);
 }
 function getInsertPlan() {
   return planInsertOperations(getInsertBaseItems(),insertState.operations);
@@ -5421,6 +5438,7 @@ function renderEditPreparation(mode,prep){
   allow.disabled=!prep.manifest||!prep.issues.length||!!prep.source.hard.length||s.building;
   editEl(mode,'prep-summary').textContent=[s.prepIndex?`${s.prepIndex.sourceFile}: ${prep.source.matched} original records matched.`:loaded?'No original prepIndex: metadata recovered from original index, not verified source files.':'Open an existing binder.',prep.source.recovered?`${prep.source.recovered} original filenames unknown.`:'',...prep.source.hard,prep.indexChecked?(prep.indexMatches?'Final index matches proposed metadata.':'Final index differs from proposed metadata.'):'Final index not checked.'].filter(Boolean).join(' ');
   editEl(mode,'prep-issues').innerHTML=prep.issues.length?prep.issues.map(i=>`<tr><td>${escapeHtml(String(i.check))}</td><td>${escapeHtml(String(i.position??''))}</td><td>${escapeHtml(String(i.expected??''))}</td><td>${escapeHtml(String(i.actual??''))}</td></tr>`).join(''):'<tr><td colspan="4" class="empty-cell">No unresolved metadata issues detected.</td></tr>';
+  showValidationDetails(`${mode}-prep-issues`, [...prep.source.hard,...prep.issues], loaded && prep.indexChecked && prep.indexMatches);
   const tbody=editEl(mode,'source-metadata');tbody.innerHTML='';
   const sources=mode==='sync'?editSyncSources(prep.source):prep.source.records.map(r=>({...r,sourceKey:`old:${r.order}`,sourceType:'old',sourceId:r.order}));
   for(const r of sources){
@@ -6965,6 +6983,7 @@ function renderVolumePreparation(prep){
   partitionEl('volumes-allow-mismatch').disabled=busy||!!hard.length||!issues.length;
   partitionEl('volumes-prep-summary').textContent=busy?'Processing…':!prep?'Open a binder first.':`${volumesState.prepIndex?.sourceFile||'Original index recovery'} — ${prep.recovery.matched} matched, ${prep.recovery.recovered} reconstructed; ${hard.length+issues.length} review issue(s).`;
   partitionEl('volumes-prep-issues').textContent=[...hard,...issues.map(i=>`${i.check}${i.position?` (position ${i.position})`:''}: ${i.actual}`)].join('\n');
+  showValidationDetails('volumes-prep-issues', [...hard,...issues], !!prep && !busy && !!volumesState.index1File && !!volumesState.index2File && !volumesState.index1Loading && !volumesState.index2Loading);
 }
 function validateVolumesPlan() {
   const errors = [];

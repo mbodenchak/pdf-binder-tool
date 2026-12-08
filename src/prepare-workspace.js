@@ -11,12 +11,19 @@ export function initPrepareWorkspace({readWorkbook,exportWorkbook,sendToBuild}){
   el('summary').className=`validation-summary ${a.issues.length?'error':records.length?'success':''}`;
   const rank=a.manifest.sections.map(s=>s.chronologicalRank);
   el('order-status').textContent=!records.length?'No records':rank.every((v,i)=>v===i+1)?'Chronological order':'Custom order (current positions will be exported)';
+  const filter=el('filter').value;let visible=0;
   for(const [i,tr] of [...body.querySelectorAll('tr[data-record]')].entries()){
    const s=a.manifest.sections[i];if(!s)continue;
    tr.querySelector('.prepare-row-status').textContent=s.status;
    tr.querySelector('.prepare-rank').textContent=s.chronologicalRank;
-   tr.classList.toggle('row-has-error',/^REVIEW/.test(s.status));
+   const review=/^REVIEW/.test(s.status);
+   tr.classList.toggle('row-has-error',review);
+   tr.hidden=!tr.contains(document.activeElement)&&(filter==='review'?!review:filter==='missing'?!!records[i].file:false);
+   if(!tr.hidden)visible++;
   }
+  el('visible-count').textContent=`${visible} of ${records.length} shown`;
+  const empty=body.querySelector('.filter-empty');if(empty)empty.remove();
+  if(records.length&&!visible){const tr=document.createElement('tr');tr.className='filter-empty';const td=document.createElement('td');td.colSpan=9;td.className='empty-cell';td.textContent='No records match this filter. Select All records to see the complete order.';tr.append(td);body.append(tr);}
   for(const id of ['copy','copy-numbered','export'])el(id).disabled=busy||!a.ready;
   el('send').disabled=busy||!a.ready||a.missingFiles.length>0;
   el('send').title=a.missingFiles.length?'Attach every source PDF by exact filename first.':'Transfer reviewed order and metadata to Build Binder.';
@@ -35,7 +42,7 @@ export function initPrepareWorkspace({readWorkbook,exportWorkbook,sendToBuild}){
    pos.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();pos.blur();}});
    tr.querySelector('.prepare-file strong').textContent=r.filename;
    tr.querySelector('.prepare-file small').textContent=r.file?'PDF attached':'Filename only — attach PDF to build';
-   tr.querySelectorAll('[data-field]').forEach(input=>{input.value=r[input.dataset.field]??'';input.disabled=busy;input.addEventListener('input',()=>{r[input.dataset.field]=input.value;invalidateCopy();refresh();status('Metadata edited. Sort again if you want chronological order.');});});
+   tr.querySelectorAll('[data-field]').forEach(input=>{input.value=r[input.dataset.field]??'';input.disabled=busy;input.addEventListener('blur',()=>queueMicrotask(refresh));input.addEventListener('input',()=>{r[input.dataset.field]=input.value;invalidateCopy();refresh();status('Metadata edited. Sort again if you want chronological order.');});});
    const act=(name,fn,disabled=false)=>{const b=tr.querySelector(`[data-act="${name}"]`);b.disabled=busy||disabled;b.addEventListener('click',()=>{if(!busy){fn();render();}});};
    act('up',()=>{records=movePreparedRecord(records,i,i);status('Current order updated.');},i===0);
    act('down',()=>{records=movePreparedRecord(records,i,i+2);status('Current order updated.');},i===records.length-1);
@@ -46,6 +53,7 @@ export function initPrepareWorkspace({readWorkbook,exportWorkbook,sendToBuild}){
   refresh();
  }
  function add(inputs){if(busy)return;const result=addPreparedInputs(records,inputs);records=result.records;render();status(`${result.added} added; ${result.attached} PDFs attached.${result.skipped.length?` ${result.skipped.length} duplicate, conflicting or invalid entries skipped: ${result.skipped.slice(0,4).join(', ')}${result.skipped.length>4?' …':''}`:''}`,result.skipped.length?'error':'success');}
+ el('filter').addEventListener('change',refresh);
  el('files').addEventListener('change',e=>{add([...e.target.files]);e.target.value='';});
  el('paste-add').addEventListener('click',()=>{const v=el('paste').value.split(/\r?\n/).filter(s=>s.trim());if(v.length){add(v);el('paste').value='';}});
  el('workbook').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f||busy)return;

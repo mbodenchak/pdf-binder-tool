@@ -1,4 +1,19 @@
-# PDF Binder Tool — browser-only MVP v0.21.0
+# PDF Binder Tool — browser-only MVP v0.22.0
+
+## v0.22.0 — UI consolidation
+
+This release focuses on a compact desktop productivity interface, not new PDF manipulation features. All seven workspaces use a shared visual theme with square panels, compact controls, blue primary actions, subdued secondary actions, red destructive controls, and green/amber/red validation states. Existing PDF processing, manifest rules, and build gates are unchanged.
+
+- The active mode is underlined in a sticky, horizontally scrollable navigation strip. The non-sticky version footer is retained. The workspace uses the full available width.
+- Toolbars group sources, index/metadata, operation-specific controls and output. Less frequently used clearing/resetting and configuration controls are under **Options & reset** (or **Utilities** in Prepare Records). Open that disclosure to find the same controls and original defaults. Split PDF keeps its preserve-tabs checkbox visible. Longer static explanations are under **Help**.
+- Primary output and transfer actions use blue when enabled, and a clear gray disabled state. Status messages remain visible beside or immediately below the toolbar; error messages are highlighted. File-selection and output controls have small local CSS/SVG icons, with text retained. File inputs are visually hidden but keyboard-focusable; focus styling is visible.
+- Preparation check issue tables in Build, Insert, Reorder, Sync and Volumes are expandable. New or changed issues open the details automatically; clearing issues collapses them. The summary remains visible, and details can be opened manually. Collapsing details never clears issues or bypasses a build gate. A pending/unverified index is not represented as verified. The explicit override and its existing limitations remain unchanged.
+- Record tables have compact rows, sticky column headers and local scrolling. Prepare Records additionally freezes the position column when scrolling horizontally. Select **Show → Needs review** or **PDF not attached** to isolate relevant rows. Filtering affects display only: positions, sort, copy, workbook export, validation and transfer still apply to the complete record set. An actively edited row remains visible until focus leaves it.
+- No dependencies were added or changed. PDF data stays browser-local. Dark mode, additional mode-specific filters, and spreadsheet-style keyboard navigation are deferred.
+
+### Deployment and checks
+
+Use Node 22 (`nvm use`). Preserve your existing `.git`, `.github`, and `package-lock.json` when overlaying this release; the source archive does not contain your locally repaired lockfile. Run `npm install --package-lock-only`, `npm ci`, `npm test`, and `npm run build` before pushing. All 39 existing tests passed. JavaScript syntax and original HTML control IDs/input defaults were checked. Chromium smoke tests with PDF/Excel dependency stubs exercised all seven navigation modes, Prepare filtering and full-order transfer, keyboard focus, sticky headers and narrow-window scrolling, validation expansion/collapse, and the existing Build gate. Actual PDF assembly and the complete Vite production build were not run in the packaging environment; verify locally. 
 
 ## v0.21.0 — Prepare Records
 

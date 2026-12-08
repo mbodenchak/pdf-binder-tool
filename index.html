@@ -9,49 +9,49 @@
   <body>
     <div id="app">
       <nav class="mode-tabs" aria-label="Tool mode">
-        <button class="mode-tab" data-mode="prepare">Prepare Records</button>
-        <button class="mode-tab active" data-mode="split">Split PDF</button>
-        <button class="mode-tab" data-mode="build">Build Binder</button>
-        <button class="mode-tab" data-mode="insert">Insert Documents</button>
-        <button class="mode-tab" data-mode="reorder">Reorder Binder</button>
-        <button class="mode-tab" data-mode="sync">Sync to New Index</button>
-        <button class="mode-tab" data-mode="volumes">Split into Volumes</button>
+        <button class="mode-tab" data-mode="prepare" aria-pressed="false">Prepare Records</button>
+        <button class="mode-tab active" data-mode="split" aria-pressed="true">Split PDF</button>
+        <button class="mode-tab" data-mode="build" aria-pressed="false">Build Binder</button>
+        <button class="mode-tab" data-mode="insert" aria-pressed="false">Insert Documents</button>
+        <button class="mode-tab" data-mode="reorder" aria-pressed="false">Reorder Binder</button>
+        <button class="mode-tab" data-mode="sync" aria-pressed="false">Sync to New Index</button>
+        <button class="mode-tab" data-mode="volumes" aria-pressed="false">Split into Volumes</button>
       </nav>
 
       <main>
         <section id="prepare-mode" class="mode-panel">
-          <div class="toolbar card">
-            <label class="file-button">Add source PDFs<input id="prepare-files" type="file" accept="application/pdf,.pdf" multiple hidden /></label>
-            <label class="file-button">Import prepIndex<input id="prepare-workbook" type="file" accept=".xlsx,.xls" hidden /></label>
-            <button id="prepare-sort" type="button">Sort chronologically</button>
-            <button id="prepare-clear" type="button">Clear records</button>
-            <span class="status" id="prepare-status" role="status" aria-live="polite">Add PDFs or paste filenames to begin.</span>
-          </div>
+          <div class="toolbar card grouped-toolbar">
+<div class="tool-group"><span class="tool-group-label">Sources</span><div class="tool-controls"><label class="file-button">Add source PDFs<input accept="application/pdf,.pdf" class="visually-hidden-file" id="prepare-files" multiple="" type="file"/></label>
+<label class="file-button">Import prepIndex<input accept=".xlsx,.xls" class="visually-hidden-file" id="prepare-workbook" type="file"/></label></div></div>
+<div class="tool-group"><span class="tool-group-label">Order</span><div class="tool-controls"><button id="prepare-sort" type="button">Sort chronologically</button></div></div>
+<details class="tool-options"><summary>Utilities</summary><div class="tool-controls"><button id="prepare-clear" type="button">Clear records</button></div></details>
+<span aria-live="polite" class="status" id="prepare-status" role="status">Add PDFs or paste filenames to begin.</span>
+</div>
           <section class="card prepare-panel">
             <details class="prepare-paste"><summary>Paste filenames or Copy as path output (optional)</summary><textarea id="prepare-paste" rows="4" placeholder="One PDF filename or quoted path per line" aria-label="Paths or filenames"></textarea><button id="prepare-paste-add" type="button">Add filenames</button></details>
-            <div class="panel-heading manifest-heading"><div><h2>Prepared record order</h2><p>Edit metadata, sort chronologically, or type a final position. IEPs sort last on the same date; IEP NOM is separate. Changed exact dates automatically update the sort anchor. For corrected month/range dates, enter an explicit sort date.</p></div><span id="prepare-summary" class="validation-summary" role="status"></span></div>
-            <div class="prepare-order-line"><span id="prepare-order-status"></span><span>Sort date and priority are optional overrides (−999 to 999). Lower priorities first.</span></div>
+            <div class="panel-heading manifest-heading"><div><h2>Prepared record order</h2><details class="section-help"><summary>Help</summary><p>Edit metadata, sort chronologically, or type a final position. IEPs sort last on the same date; IEP NOM is separate. Changed exact dates automatically update the sort anchor. For corrected month/range dates, enter an explicit sort date.</p></details></div><span id="prepare-summary" class="validation-summary" role="status"></span></div>
+            <div class="prepare-order-line"><span id="prepare-order-status"></span><div class="review-filter"><label for="prepare-filter">Show</label><select id="prepare-filter"><option value="all">All records</option><option value="review">Needs review</option><option value="missing">PDF not attached</option></select><span id="prepare-visible-count" aria-live="polite"></span></div><span>Sort date and priority are optional overrides (−999 to 999). Lower priorities first.</span></div>
             <div class="table-wrap prepare-table-wrap"><table class="prepare-table"><thead><tr><th>Pos.</th><th>Source filename</th><th>Description</th><th>Display date</th><th>Sort date override</th><th>Priority</th><th>Chron. rank</th><th>Status</th><th>Actions</th></tr></thead><tbody id="prepare-body"></tbody></table></div>
-            <div class="toolbar prepare-output"><label class="output-name-label">Name <input id="prepare-name" value="Student Records" type="text" /></label><button id="prepare-copy" type="button">Copy Description + Date</button><button id="prepare-copy-numbered" type="button">Copy numbered rows</button><button id="prepare-export" type="button">Export prepIndex draft</button><button id="prepare-send" class="primary" type="button">Send to Build Binder</button></div>
+            <div class="toolbar prepare-output"><label class="output-name-label">Name <input id="prepare-name" value="Student Records" type="text" /></label><button id="prepare-copy" type="button">Copy Description + Date</button><button id="prepare-copy-numbered" type="button">Copy numbered rows</button><button id="prepare-export" type="button">Export prepIndex draft</button><button id="prepare-send" aria-describedby="prepare-summary prepare-note" class="primary" type="button">Send to Build Binder</button></div>
             <div id="prepare-copy-fallback" class="prepare-paste" hidden><label for="prepare-copy-text">Copy these tab-separated rows manually:</label><textarea id="prepare-copy-text" rows="6" readonly></textarea><button id="prepare-close-copy" type="button">Close</button></div>
-            <p class="prepare-note">Resolve REVIEW rows before copying, exporting or transferring. Copy Description + Date for your existing Word table; Send to Build Binder requires each actual PDF. No PDFs are modified in this workspace.</p>
+            <p class="prepare-note" id="prepare-note">Resolve REVIEW rows before copying, exporting or transferring. Copy Description + Date for your existing Word table; Send to Build Binder requires each actual PDF. No PDFs are modified in this workspace.</p>
           </section>
         </section>
         <section id="split-mode" class="mode-panel active">
-          <div class="toolbar card">
-            <label class="file-button">
+          <div class="toolbar card grouped-toolbar">
+<div class="tool-group"><span class="tool-group-label">Source</span><div class="tool-controls"><label class="file-button">
               Open PDF
-              <input id="binder-input" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <button id="detect-tabs" disabled>Detect tab pages</button>
-            <button id="clear-markers" disabled>Reset divisions</button>
-            <label class="inline-check">
-              <input id="preserve-tab-pdfs" type="checkbox" checked />
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="binder-input" type="file"/>
+</label></div></div>
+<div class="tool-group"><span class="tool-group-label">Divisions</span><div class="tool-controls"><button disabled="" id="detect-tabs">Detect tab pages</button>
+<button disabled="" id="clear-markers">Reset divisions</button></div></div>
+<div class="tool-group"><span class="tool-group-label">Options</span><div class="tool-controls"><label class="inline-check">
+<input checked="" id="preserve-tab-pdfs" type="checkbox"/>
               Preserve tab PDFs separately
-            </label>
-            <button id="split-download" class="primary" disabled>Split &amp; download ZIP</button>
-            <span id="split-status" class="status">Choose a PDF to begin.</span>
-          </div>
+            </label></div></div>
+<div class="tool-group tool-output"><span class="tool-group-label">Output</span><div class="tool-controls"><button class="primary" disabled="" id="split-download" aria-describedby="split-status">Split &amp; download ZIP</button></div></div>
+<span aria-live="polite" class="status" id="split-status" role="status">Choose a PDF to begin.</span>
+</div>
 
           <div class="workspace-grid">
             <aside class="pages-panel card">
@@ -118,10 +118,10 @@
               <div class="manifest-actions">
                 <label class="compact-file-button">
                   Import manifest
-                  <input id="import-split-manifest" type="file" accept="application/json,.json,.xlsx,.xls" hidden />
+                  <input id="import-split-manifest" type="file" accept="application/json,.json,.xlsx,.xls" class="visually-hidden-file" />
                 </label>
                 <button id="paste-index-names" disabled>Paste/import index</button>
-                <label class="compact-file-button">Import original prepIndex<input id="split-prep-index" type="file" accept=".xlsx,.xls" hidden disabled /></label>
+                <label class="compact-file-button">Import original prepIndex<input id="split-prep-index" type="file" accept=".xlsx,.xls" class="visually-hidden-file" disabled /></label>
                 <button id="split-recover-index" disabled>Recover original index</button>
                 <button id="split-clear-prep" disabled>Clear association</button>
                 <button id="split-export-prep" disabled>Export prepIndex draft</button>
@@ -165,56 +165,54 @@
         </section>
 
         <section id="build-mode" class="mode-panel">
-          <div class="toolbar card build-toolbar">
-            <label class="file-button">
+          <div class="toolbar card build-toolbar grouped-toolbar">
+<div class="tool-group"><span class="tool-group-label">Sources</span><div class="tool-controls"><label class="file-button">
               Add content PDFs
-              <input id="build-files" type="file" accept="application/pdf,.pdf" multiple hidden />
-            </label>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="build-files" multiple="" type="file"/>
+</label>
+<label class="file-button">
               Add tab PDFs
-              <input id="build-tabs" type="file" accept="application/pdf,.pdf" multiple hidden />
-            </label>
-            <button id="clear-build-tabs" disabled>Clear tab PDFs</button>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="build-tabs" multiple="" type="file"/>
+</label></div></div>
+<div class="tool-group"><span class="tool-group-label">Index &amp; metadata</span><div class="tool-controls"><label class="file-button">
               Add index PDF
-              <input id="build-index" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <button id="clear-build-index" disabled>Clear index</button>
-            <label class="file-button prep-file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="build-index" type="file"/>
+</label>
+<label class="file-button prep-file-button">
               Import prepIndex (v2/v3)
-              <input id="build-prep-index" type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden />
-            </label>
-            <button id="clear-build-prep-index" disabled>Clear prepIndex</button>
-            <label class="file-button secondary-file-button">
+              <input accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" class="visually-hidden-file" id="build-prep-index" type="file"/>
+</label></div></div>
+<details class="tool-options"><summary>Options & reset</summary><div class="tool-controls"><button disabled="" id="clear-build-tabs">Clear tab PDFs</button>
+<button disabled="" id="clear-build-index">Clear index</button>
+<button disabled="" id="clear-build-prep-index">Clear prepIndex</button>
+<label class="file-button secondary-file-button">
               Import other manifest
-              <input id="build-manifest" type="file" accept="application/json,.json,.xlsx,.xls" hidden />
-            </label>
-            <label class="inline-check">
-              <input id="insert-build-tabs" type="checkbox" checked />
+              <input accept="application/json,.json,.xlsx,.xls" class="visually-hidden-file" id="build-manifest" type="file"/>
+</label>
+<label class="inline-check">
+<input checked="" id="insert-build-tabs" type="checkbox"/>
               Insert supplied tabs by position
             </label>
-            <label class="inline-check">
-              <input id="create-build-bookmarks" type="checkbox" checked disabled />
+<label class="inline-check">
+<input checked="" disabled="" id="create-build-bookmarks" type="checkbox"/>
               Create bookmarks for positional tabs
             </label>
-            <label class="inline-check">
-              <input id="create-index-links" type="checkbox" checked disabled />
+<label class="inline-check">
+<input checked="" disabled="" id="create-index-links" type="checkbox"/>
               Link index descriptions to content
             </label>
-            <label class="output-name-label">
-              Output
-              <input id="build-output-name" type="text" value="Rebuilt Binder.pdf" />
-            </label>
-            <label class="inline-check"><input id="build-package" type="checkbox" checked /> Include PDF, prepIndex, manifest and change log in ZIP</label>
-            <button id="build-download" class="primary" disabled>Build &amp; download revision ZIP</button>
-            <span id="build-status" class="status">Add content PDFs in the order you want, or import a manifest.</span>
-          </div>
+<label class="inline-check"><input checked="" id="build-package" type="checkbox"/> Include PDF, prepIndex, manifest and change log in ZIP</label></div></details>
+<div class="tool-group tool-output"><span class="tool-group-label">Output</span><div class="tool-controls"><label class="output-name-label">Filename <input id="build-output-name" type="text" value="Rebuilt Binder.pdf"/>
+</label>
+<button class="primary" disabled="" id="build-download" aria-describedby="build-status">Build &amp; download revision ZIP</button></div></div>
+<span aria-live="polite" class="status" id="build-status" role="status">Add content PDFs in the order you want, or import a manifest.</span>
+</div>
 
           <section class="card prep-reconcile-panel">
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Preparation check</h2>
-                <p>Index descriptions and dates are checked against the current PDF order even without prepIndex. An imported prepIndex adds exact filename, order and metadata checks.</p>
+                <details class="section-help"><summary>Help</summary><p>Index descriptions and dates are checked against the current PDF order even without prepIndex. An imported prepIndex adds exact filename, order and metadata checks.</p></details>
               </div>
               <div class="manifest-actions">
                 <button id="reapply-prep-order" type="button" disabled>Reapply prepIndex order</button>
@@ -228,7 +226,7 @@
                 Allow build despite unresolved discrepancies (unverified automatic links omitted)
               </label>
             </div>
-            <div class="table-wrap">
+            <details class="validation-details" id="prep-reconcile-body-details"><summary>Validation details</summary><div class="table-wrap">
               <table class="prep-reconcile-table">
                 <thead>
                   <tr>
@@ -242,14 +240,14 @@
                   <tr><td colspan="4" class="empty-cell">Load content PDFs and an index PDF to check their order. prepIndex is optional.</td></tr>
                 </tbody>
               </table>
-            </div>
+            </div></details>
           </section>
 
           <section class="card index-panel">
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Index &amp; links</h2>
-                <p>Add the finished index PDF that should appear at the front of the binder. The app makes its first page the initial top-level bookmark named INDEX, then looks for numbered rows and makes the Description cell clickable. For atypical indexes, use Manual mapping to draw or reassign link regions without changing the index artwork.</p>
+                <details class="section-help"><summary>Help</summary><p>Add the finished index PDF that should appear at the front of the binder. The app makes its first page the initial top-level bookmark named INDEX, then looks for numbered rows and makes the Description cell clickable. For atypical indexes, use Manual mapping to draw or reassign link regions without changing the index artwork.</p></details>
               </div>
               <div class="index-heading-actions"><button id="match-build-index" type="button" disabled>Match PDFs to index</button><button id="manual-build-index" type="button" disabled>Manual mapping</button><span id="index-detection-summary" class="index-detection-summary">No index PDF loaded.</span></div>
             </div>
@@ -275,7 +273,7 @@
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Final binder order</h2>
-                <p>Drag content rows to reorder them, or edit an Order number and press Enter to move that PDF directly to a new position. Tabs stay positional. A supplied index becomes the first bookmark named INDEX; when tab bookmark creation is enabled, each tab follows as a top-level bookmark. Generated bookmarks and index links open their destination using Fit Page.</p>
+                <details class="section-help"><summary>Help</summary><p>Drag content rows to reorder them, or edit an Order number and press Enter to move that PDF directly to a new position. Tabs stay positional. A supplied index becomes the first bookmark named INDEX; when tab bookmark creation is enabled, each tab follows as a top-level bookmark. Generated bookmarks and index links open their destination using Fit Page.</p></details>
               </div>
               <div class="manifest-actions">
                 <button id="export-prep-index" disabled>Export prepIndex draft</button>
@@ -306,47 +304,45 @@
         </section>
 
         <section id="insert-mode" class="mode-panel">
-          <div class="toolbar card insert-toolbar">
-            <label class="file-button">
+          <div class="toolbar card insert-toolbar grouped-toolbar">
+<div class="tool-group"><span class="tool-group-label">Sources</span><div class="tool-controls"><label class="file-button">
               Open existing binder
-              <input id="insert-binder" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="insert-binder" type="file"/>
+</label>
+<label class="file-button">
               Add documents
-              <input id="insert-files" type="file" accept="application/pdf,.pdf" multiple hidden />
-            </label>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="insert-files" multiple="" type="file"/>
+</label>
+<label class="file-button">
               Add extra tab PDFs
-              <input id="insert-tabs" type="file" accept="application/pdf,.pdf" multiple hidden />
-            </label>
-            <button id="clear-insert-tabs" disabled>Clear extra tabs</button>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="insert-tabs" multiple="" type="file"/>
+</label></div></div>
+<div class="tool-group"><span class="tool-group-label">Index</span><div class="tool-controls"><label class="file-button">
               Replace index PDF
-              <input id="insert-index" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <button id="clear-insert-index" disabled>Use existing index</button>
-            <label class="inline-check">
-              <input id="insert-create-bookmarks" type="checkbox" checked />
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="insert-index" type="file"/>
+</label>
+<button disabled="" id="clear-insert-index">Use existing index</button></div></div>
+<details class="tool-options"><summary>Options & reset</summary><div class="tool-controls"><button disabled="" id="clear-insert-tabs">Clear extra tabs</button>
+<label class="inline-check">
+<input checked="" id="insert-create-bookmarks" type="checkbox"/>
               Rebuild INDEX/TAB bookmarks
             </label>
-            <label class="inline-check">
-              <input id="insert-refresh-index-links" type="checkbox" checked disabled />
+<label class="inline-check">
+<input checked="" disabled="" id="insert-refresh-index-links" type="checkbox"/>
               Create/refresh index links
             </label>
-            <label class="output-name-label">
-              Output
-              <input id="insert-output-name" type="text" value="Edited Binder.pdf" />
-            </label>
-            <label class="inline-check"><input id="insert-package" type="checkbox" checked /> Revision ZIP</label>
-            <button id="insert-download" class="primary" disabled>Build revision ZIP</button>
-            <span id="insert-status" class="status">Open an existing tabbed binder to begin.</span>
-          </div>
+<label class="inline-check"><input checked="" id="insert-package" type="checkbox"/> Revision ZIP</label></div></details>
+<div class="tool-group tool-output"><span class="tool-group-label">Output</span><div class="tool-controls"><label class="output-name-label">Filename <input id="insert-output-name" type="text" value="Edited Binder.pdf"/>
+</label>
+<button class="primary" disabled="" id="insert-download" aria-describedby="insert-status">Build revision ZIP</button></div></div>
+<span aria-live="polite" class="status" id="insert-status" role="status">Open an existing tabbed binder to begin.</span>
+</div>
 
           <section class="card insert-summary-panel">
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Existing binder structure</h2>
-                <p>The app detects physical TAB pages, treats everything after each TAB through the next TAB as that position's content, and preserves pages before TAB 1 as front matter. Existing index links are never trusted blindly after an edit.</p>
+                <details class="section-help"><summary>Help</summary><p>The app detects physical TAB pages, treats everything after each TAB through the next TAB as that position's content, and preserves pages before TAB 1 as front matter. Existing index links are never trusted blindly after an edit.</p></details>
               </div>
               <span id="insert-analysis-summary" class="index-detection-summary">No binder loaded.</span>
             </div>
@@ -354,10 +350,10 @@
           </section>
 
           <section class="card insert-summary-panel">
-            <div class="panel-heading manifest-heading"><div><h2>Preparation check</h2><p>Import the prepIndex belonging to the original binder (not the proposed revision). The detected original index is checked before metadata is assigned by position.</p></div>
-              <div class="manifest-actions"><label class="file-button">Import existing prepIndex<input id="insert-prep-index" type="file" accept=".xlsx,.xls" hidden disabled /></label><button id="clear-insert-prep" disabled>Clear prepIndex</button><button id="export-insert-prep" disabled>Export proposed prepIndex</button></div></div>
+            <div class="panel-heading manifest-heading"><div><h2>Preparation check</h2><details class="section-help"><summary>Help</summary><p>Import the prepIndex belonging to the original binder (not the proposed revision). The detected original index is checked before metadata is assigned by position.</p></details></div>
+              <div class="manifest-actions"><label class="file-button">Import existing prepIndex<input id="insert-prep-index" type="file" accept=".xlsx,.xls" class="visually-hidden-file" disabled /></label><button id="clear-insert-prep" disabled>Clear prepIndex</button><button id="export-insert-prep" disabled>Export proposed prepIndex</button></div></div>
             <div class="insert-structure-note" id="insert-prep-summary">No binder loaded.</div>
-            <div class="table-wrap"><table class="index-table"><thead><tr><th>Check</th><th>Position</th><th>Expected</th><th>Actual</th></tr></thead><tbody id="insert-prep-issues"></tbody></table></div>
+            <details class="validation-details" id="insert-prep-issues-details"><summary>Validation details</summary><div class="table-wrap"><table class="index-table"><thead><tr><th>Check</th><th>Position</th><th>Expected</th><th>Actual</th></tr></thead><tbody id="insert-prep-issues"></tbody></table></div></details>
             <label class="inline-check"><input id="allow-insert-mismatch" type="checkbox" disabled /> Explicitly allow unresolved metadata/index issues (review before building)</label>
           </section>
 
@@ -365,7 +361,7 @@
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Replacement index</h2>
-                <p>Optional. Supply the updated index PDF for the finished binder. Normal indexes are verified automatically; atypical indexes can use Manual mapping to assign arbitrary link regions to final positions. The new index becomes the first bookmark named INDEX.</p>
+                <details class="section-help"><summary>Help</summary><p>Optional. Supply the updated index PDF for the finished binder. Normal indexes are verified automatically; atypical indexes can use Manual mapping to assign arbitrary link regions to final positions. The new index becomes the first bookmark named INDEX.</p></details>
               </div>
               <div class="index-heading-actions"><button id="manual-insert-index" type="button" disabled>Manual mapping</button><span id="insert-index-summary" class="index-detection-summary">Using the existing index/front matter.</span></div>
             </div>
@@ -419,7 +415,7 @@
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Proposed final binder</h2>
-                <p>This is the order that will be built. Existing tab pages remain positional. If the finished binder needs positions beyond those already present, provide matching extra tab PDFs such as TAB 21.pdf.</p>
+                <details class="section-help"><summary>Help</summary><p>This is the order that will be built. Existing tab pages remain positional. If the finished binder needs positions beyond those already present, provide matching extra tab PDFs such as TAB 21.pdf.</p></details>
               </div>
             </div>
             <div class="table-wrap">
@@ -442,48 +438,46 @@
         </section>
 
         <section id="reorder-mode" class="mode-panel">
-          <div class="toolbar card reorder-toolbar">
-            <label class="file-button">
+          <div class="toolbar card reorder-toolbar grouped-toolbar">
+<div class="tool-group"><span class="tool-group-label">Source</span><div class="tool-controls"><label class="file-button">
               Open existing binder
-              <input id="reorder-binder" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="reorder-binder" type="file"/>
+</label></div></div>
+<div class="tool-group"><span class="tool-group-label">Index &amp; metadata</span><div class="tool-controls"><label class="file-button">
               Replace index PDF
-              <input id="reorder-index" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <button id="clear-reorder-index" disabled>Use existing index</button>
-            <button id="reset-reorder-order" disabled>Reset order</button>
-            <label class="inline-check">
-              <input id="reorder-create-bookmarks" type="checkbox" checked />
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="reorder-index" type="file"/>
+</label>
+<button disabled="" id="clear-reorder-index">Use existing index</button>
+<label class="file-button">Import original prepIndex<input accept=".xlsx,.xls" class="visually-hidden-file" id="reorder-prep-index" type="file"/></label></div></div>
+<div class="tool-group"><span class="tool-group-label">Order</span><div class="tool-controls"><button disabled="" id="reset-reorder-order">Reset order</button>
+<button disabled="" id="reorder-export-prep">Export prepIndex draft</button></div></div>
+<details class="tool-options"><summary>Options & reset</summary><div class="tool-controls"><button disabled="" id="reorder-clear-prep">Clear prepIndex</button>
+<label class="inline-check">
+<input checked="" id="reorder-create-bookmarks" type="checkbox"/>
               Rebuild INDEX/TAB bookmarks
             </label>
-            <label class="inline-check">
-              <input id="reorder-refresh-index-links" type="checkbox" checked disabled />
+<label class="inline-check">
+<input checked="" disabled="" id="reorder-refresh-index-links" type="checkbox"/>
               Create/refresh index links
             </label>
-            <label class="file-button">Import original prepIndex<input id="reorder-prep-index" type="file" accept=".xlsx,.xls" hidden /></label>
-            <button id="reorder-clear-prep" disabled>Clear prepIndex</button>
-            <button id="reorder-export-prep" disabled>Export prepIndex draft</button>
-            <label class="inline-check"><input id="reorder-package" type="checkbox" checked />Revision ZIP</label>
-            <label class="output-name-label">
-              Output
-              <input id="reorder-output-name" type="text" value="Reordered Binder.pdf" />
-            </label>
-            <button id="reorder-download" class="primary" disabled>Build revision ZIP</button>
-            <span id="reorder-status" class="status">Open an existing tabbed binder to begin.</span>
-          </div>
+<label class="inline-check"><input checked="" id="reorder-package" type="checkbox"/>Revision ZIP</label></div></details>
+<div class="tool-group tool-output"><span class="tool-group-label">Output</span><div class="tool-controls"><label class="output-name-label">Filename <input id="reorder-output-name" type="text" value="Reordered Binder.pdf"/>
+</label>
+<button class="primary" disabled="" id="reorder-download" aria-describedby="reorder-status">Build revision ZIP</button></div></div>
+<span aria-live="polite" class="status" id="reorder-status" role="status">Open an existing tabbed binder to begin.</span>
+</div>
 
           <section class="card edit-preparation-panel">
             <div class="panel-heading manifest-heading"><h2>Preparation check</h2><span id="reorder-prep-summary" class="index-detection-summary">Open an existing binder.</span></div>
             <label class="inline-check"><input id="reorder-allow-mismatch" type="checkbox" disabled />Allow build despite reviewed metadata/index issues (unverified automatic links omitted)</label>
-            <div class="table-wrap"><table class="index-table"><thead><tr><th>Check</th><th>Position</th><th>Expected</th><th>Actual</th></tr></thead><tbody id="reorder-prep-issues"></tbody></table></div>
+            <details class="validation-details" id="reorder-prep-issues-details"><summary>Validation details</summary><div class="table-wrap"><table class="index-table"><thead><tr><th>Check</th><th>Position</th><th>Expected</th><th>Actual</th></tr></thead><tbody id="reorder-prep-issues"></tbody></table></div></details>
             <details><summary>Review / edit source metadata</summary><div class="table-wrap"><table class="index-table"><thead><tr><th>Source</th><th>Filename / provenance</th><th>Description</th><th>Display date</th></tr></thead><tbody id="reorder-source-metadata"></tbody></table></div></details>
           </section>
           <section class="card reorder-summary-panel">
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Existing binder structure</h2>
-                <p>The app detects positional TAB pages and treats the content between them as movable blocks. The physical TAB pages stay in positions 1, 2, 3, and so on while only the document content moves.</p>
+                <details class="section-help"><summary>Help</summary><p>The app detects positional TAB pages and treats the content between them as movable blocks. The physical TAB pages stay in positions 1, 2, 3, and so on while only the document content moves.</p></details>
               </div>
               <span id="reorder-analysis-summary" class="index-detection-summary">No binder loaded.</span>
             </div>
@@ -494,7 +488,7 @@
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Replacement index</h2>
-                <p>Optional but recommended after reordering. Supply the updated index PDF for the new order. Normal indexes are verified automatically; atypical indexes can use Manual mapping to assign arbitrary link regions to final positions. INDEX remains the first bookmark.</p>
+                <details class="section-help"><summary>Help</summary><p>Optional but recommended after reordering. Supply the updated index PDF for the new order. Normal indexes are verified automatically; atypical indexes can use Manual mapping to assign arbitrary link regions to final positions. INDEX remains the first bookmark.</p></details>
               </div>
               <div class="index-heading-actions"><button id="manual-reorder-index" type="button" disabled>Manual mapping</button><span id="reorder-index-summary" class="index-detection-summary">Using the existing index/front matter.</span></div>
             </div>
@@ -520,7 +514,7 @@
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Reorder existing content</h2>
-                <p>Drag rows, use the arrows, or type a new final position. Moving an item to position 13 shifts the intervening items automatically. The TAB page shown for each row is positional and does not move with the content.</p>
+                <details class="section-help"><summary>Help</summary><p>Drag rows, use the arrows, or type a new final position. Moving an item to position 13 shifts the intervening items automatically. The TAB page shown for each row is positional and does not move with the content.</p></details>
               </div>
             </div>
             <div class="table-wrap">
@@ -544,52 +538,50 @@
         </section>
 
         <section id="sync-mode" class="mode-panel">
-          <div class="toolbar card sync-toolbar">
-            <label class="file-button">
+          <div class="toolbar card sync-toolbar grouped-toolbar">
+<div class="tool-group"><span class="tool-group-label">Sources</span><div class="tool-controls"><label class="file-button">
               Open existing binder
-              <input id="sync-binder" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <label class="file-button">
-              New index PDF
-              <input id="sync-index" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="sync-binder" type="file"/>
+</label>
+<label class="file-button">
               Add new documents
-              <input id="sync-files" type="file" accept="application/pdf,.pdf" multiple hidden />
-            </label>
-            <button id="clear-sync-files" disabled>Clear new PDFs</button>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="sync-files" multiple="" type="file"/>
+</label>
+<label class="file-button">
               Add extra tab PDFs
-              <input id="sync-tabs" type="file" accept="application/pdf,.pdf" multiple hidden />
-            </label>
-            <button id="clear-sync-tabs" disabled>Clear extra tabs</button>
-            <label class="inline-check">
-              <input id="sync-create-bookmarks" type="checkbox" checked />
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="sync-tabs" multiple="" type="file"/>
+</label></div></div>
+<div class="tool-group"><span class="tool-group-label">Index &amp; metadata</span><div class="tool-controls"><label class="file-button">
+              New index PDF
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="sync-index" type="file"/>
+</label>
+<label class="file-button">Import original prepIndex<input accept=".xlsx,.xls" class="visually-hidden-file" id="sync-prep-index" type="file"/></label></div></div>
+<div class="tool-group"><span class="tool-group-label">Draft</span><div class="tool-controls"><button disabled="" id="sync-export-prep">Export prepIndex draft</button></div></div>
+<details class="tool-options"><summary>Options & reset</summary><div class="tool-controls"><button disabled="" id="clear-sync-files">Clear new PDFs</button>
+<button disabled="" id="clear-sync-tabs">Clear extra tabs</button>
+<button disabled="" id="sync-clear-prep">Clear prepIndex</button>
+<label class="inline-check">
+<input checked="" id="sync-create-bookmarks" type="checkbox"/>
               Rebuild INDEX/TAB bookmarks
             </label>
-            <label class="file-button">Import original prepIndex<input id="sync-prep-index" type="file" accept=".xlsx,.xls" hidden /></label>
-            <button id="sync-clear-prep" disabled>Clear prepIndex</button>
-            <button id="sync-export-prep" disabled>Export prepIndex draft</button>
-            <label class="inline-check"><input id="sync-package" type="checkbox" checked />Revision ZIP</label>
-            <label class="output-name-label">
-              Output
-              <input id="sync-output-name" type="text" value="Synced Binder.pdf" />
-            </label>
-            <button id="sync-download" class="primary" disabled>Build revision ZIP</button>
-            <span id="sync-status" class="status">Open an existing binder and a new index to begin.</span>
-          </div>
+<label class="inline-check"><input checked="" id="sync-package" type="checkbox"/>Revision ZIP</label></div></details>
+<div class="tool-group tool-output"><span class="tool-group-label">Output</span><div class="tool-controls"><label class="output-name-label">Filename <input id="sync-output-name" type="text" value="Synced Binder.pdf"/>
+</label>
+<button class="primary" disabled="" id="sync-download" aria-describedby="sync-status">Build revision ZIP</button></div></div>
+<span aria-live="polite" class="status" id="sync-status" role="status">Open an existing binder and a new index to begin.</span>
+</div>
 
           <section class="card edit-preparation-panel">
             <div class="panel-heading manifest-heading"><h2>Preparation check</h2><span id="sync-prep-summary" class="index-detection-summary">Open an existing binder.</span></div>
             <label class="inline-check"><input id="sync-allow-mismatch" type="checkbox" disabled />Allow build despite reviewed metadata/index issues (unverified automatic links omitted)</label>
-            <div class="table-wrap"><table class="index-table"><thead><tr><th>Check</th><th>Position</th><th>Expected</th><th>Actual</th></tr></thead><tbody id="sync-prep-issues"></tbody></table></div>
+            <details class="validation-details" id="sync-prep-issues-details"><summary>Validation details</summary><div class="table-wrap"><table class="index-table"><thead><tr><th>Check</th><th>Position</th><th>Expected</th><th>Actual</th></tr></thead><tbody id="sync-prep-issues"></tbody></table></div></details>
             <details><summary>Review / edit source metadata</summary><div class="table-wrap"><table class="index-table"><thead><tr><th>Source</th><th>Filename / provenance</th><th>Description</th><th>Display date</th></tr></thead><tbody id="sync-source-metadata"></tbody></table></div></details>
           </section>
           <section class="card sync-summary-panel">
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Compare old binder to new index</h2>
-                <p>The new index defines the intended final order. The app sequence-aligns its descriptions against the old index, then proposes which existing content or newly supplied PDF belongs at each final position. Review the proposal before building.</p>
+                <details class="section-help"><summary>Help</summary><p>The new index defines the intended final order. The app sequence-aligns its descriptions against the old index, then proposes which existing content or newly supplied PDF belongs at each final position. Review the proposal before building.</p></details>
               </div>
               <span id="sync-analysis-summary" class="index-detection-summary">No binder loaded.</span>
             </div>
@@ -600,7 +592,7 @@
             <div class="panel-heading manifest-heading">
               <div>
                 <h2>Proposed final mapping</h2>
-                <p>Each new-index row must resolve to exactly one source. Strong matches are proposed automatically; uncertain rows remain reviewable. You can override any proposal using the Source dropdown.</p>
+                <details class="section-help"><summary>Help</summary><p>Each new-index row must resolve to exactly one source. Strong matches are proposed automatically; uncertain rows remain reviewable. You can override any proposal using the Source dropdown.</p></details>
               </div>
               <button id="sync-rematch" type="button" disabled>Re-run matching</button>
             </div>
@@ -631,50 +623,50 @@
         </section>
 
         <section id="volumes-mode" class="mode-panel">
-          <div class="toolbar card volumes-toolbar">
-            <label class="file-button">
+          <div class="toolbar card volumes-toolbar grouped-toolbar">
+<div class="tool-group"><span class="tool-group-label">Source</span><div class="tool-controls"><label class="file-button">
               Open completed binder
-              <input id="volumes-binder" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <label>Split after local position
-              <input id="volumes-split-after" type="number" min="1" step="1" value="1" disabled />
-            </label>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="volumes-binder" type="file"/>
+</label>
+<label>Split after local position
+              <input disabled="" id="volumes-split-after" min="1" step="1" type="number" value="1"/>
+</label></div></div>
+<div class="tool-group"><span class="tool-group-label">Indexes</span><div class="tool-controls"><label class="file-button">
               Volume 1 index (optional)
-              <input id="volumes-index-1" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <button id="clear-volumes-index-1" disabled>Clear V1 index</button>
-            <label class="file-button">
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="volumes-index-1" type="file"/>
+</label>
+<label class="file-button">
               Volume 2 index (optional)
-              <input id="volumes-index-2" type="file" accept="application/pdf,.pdf" hidden />
-            </label>
-            <button id="clear-volumes-index-2" disabled>Clear V2 index</button>
-            <label class="inline-check">
-              <input id="volumes-create-bookmarks" type="checkbox" checked />
+              <input accept="application/pdf,.pdf" class="visually-hidden-file" id="volumes-index-2" type="file"/>
+</label></div></div>
+<div class="tool-group"><span class="tool-group-label">Metadata</span><div class="tool-controls"><label class="file-button">Import original prepIndex<input accept=".xlsx,.xls" disabled="" class="visually-hidden-file" id="volumes-prep-index" type="file"/></label>
+<button disabled="" id="volumes-export-prep">Export prepIndex drafts</button></div></div>
+<details class="tool-options"><summary>Options & reset</summary><div class="tool-controls"><button disabled="" id="clear-volumes-index-1">Clear V1 index</button>
+<button disabled="" id="clear-volumes-index-2">Clear V2 index</button>
+<button disabled="" id="volumes-clear-prep">Clear prepIndex</button>
+<label class="inline-check">
+<input checked="" id="volumes-create-bookmarks" type="checkbox"/>
               Create INDEX/TAB bookmarks
             </label>
-            <label class="inline-check">
-              <input id="volumes-preserve-front-matter" type="checkbox" checked />
+<label class="inline-check">
+<input checked="" id="volumes-preserve-front-matter" type="checkbox"/>
               Keep non-index front matter in Volume 1
-            </label>
-            <label class="file-button">Import original prepIndex<input id="volumes-prep-index" type="file" accept=".xlsx,.xls" hidden disabled /></label>
-            <button id="volumes-clear-prep" disabled>Clear prepIndex</button>
-            <button id="volumes-export-prep" disabled>Export prepIndex drafts</button>
-            <button id="volumes-download" class="primary" disabled>Build & download volumes</button>
-            <span id="volumes-status" class="status">Open a completed tabbed binder to begin.</span>
-          </div>
+            </label></div></details>
+<div class="tool-group tool-output"><span class="tool-group-label">Output</span><div class="tool-controls"><button class="primary" disabled="" id="volumes-download" aria-describedby="volumes-status">Build &amp; download volumes</button></div></div>
+<span aria-live="polite" class="status" id="volumes-status" role="status">Open a completed tabbed binder to begin.</span>
+</div>
 
           <section class="card volumes-summary-panel">
             <div class="index-panel-heading">
               <div>
                 <h2>Volume plan</h2>
-                <p>The existing green tab pages are preserved, so tab numbering remains original. The app omits the old detected index pages and can insert a separate updated index for each volume.</p>
+                <details class="section-help"><summary>Help</summary><p>The existing green tab pages are preserved, so tab numbering remains original. The app omits the old detected index pages and can insert a separate updated index for each volume.</p></details>
               </div>
               <span id="volumes-analysis-summary" class="index-detection-summary">No binder loaded.</span>
             </div>
             <div id="volumes-structure-note" class="insert-structure-note">Load a binder to detect its tab positions.</div>
             <div class="partition-summary" id="volumes-prep-summary">Open a binder first.</div>
-            <div id="volumes-prep-issues" class="partition-issues"></div>
+            <details class="validation-details" id="volumes-prep-issues-details"><summary>Validation details</summary><div id="volumes-prep-issues" class="partition-issues"></div></details>
             <label class="inline-check"><input id="volumes-allow-mismatch" type="checkbox" disabled /> Allow build despite reviewed metadata/index issues (unverified index links omitted)</label>
             <div class="volume-grid">
               <div class="volume-card">
@@ -706,7 +698,7 @@
         </section>
 
       </main>
-      <footer class="app-footer">PDF Binder Tool <span>v0.21.0</span></footer>
+      <footer class="app-footer">PDF Binder Tool <span>v0.22.0</span></footer>
     </div>
 
 
@@ -718,7 +710,7 @@
           <div>
             <p class="eyebrow">BUILD ASSIST</p>
             <h2>Match content PDFs to index</h2>
-            <p>The index defines the proposed final order. The app compares each index Description/Date against the loaded PDF filenames and descriptions, then proposes a one-to-one mapping. Review uncertain rows before applying; nothing is reordered until you click Apply order.</p>
+            <details class="section-help"><summary>Help</summary><p>The index defines the proposed final order. The app compares each index Description/Date against the loaded PDF filenames and descriptions, then proposes a one-to-one mapping. Review uncertain rows before applying; nothing is reordered until you click Apply order.</p></details>
           </div>
           <button id="close-build-match" class="dialog-close" type="button" aria-label="Close">×</button>
         </div>
@@ -753,7 +745,7 @@
           <div>
             <p class="eyebrow">ATYPICAL INDEX</p>
             <h2>Manual index mapping</h2>
-            <p>Review detected link regions, change their destinations, ignore headings, or draw a new rectangle directly over any index text. Manual mappings do not need to be sequential and more than one entry may point to the same tab position.</p>
+            <details class="section-help"><summary>Help</summary><p>Review detected link regions, change their destinations, ignore headings, or draw a new rectangle directly over any index text. Manual mappings do not need to be sequential and more than one entry may point to the same tab position.</p></details>
           </div>
           <button id="close-manual-index" class="dialog-close" type="button" aria-label="Close">×</button>
         </div>
@@ -792,7 +784,7 @@
           <div>
             <p class="eyebrow">BULK METADATA</p>
             <h2>Paste or import index entries</h2>
-            <p>Paste a Word or Excel table, or import an Excel/CSV index file. Three-column No./Description/Date indexes are supported, as are two-column Filename/Date lists; when numbering is absent, row order becomes positions 1 through N. The preview must reconcile with the current output sections before anything can be applied.</p>
+            <details class="section-help"><summary>Help</summary><p>Paste a Word or Excel table, or import an Excel/CSV index file. Three-column No./Description/Date indexes are supported, as are two-column Filename/Date lists; when numbering is absent, row order becomes positions 1 through N. The preview must reconcile with the current output sections before anything can be applied.</p></details>
           </div>
           <button id="close-bulk-paste" class="dialog-close" type="button" aria-label="Close">×</button>
         </div>
@@ -800,7 +792,7 @@
         <div class="bulk-import-row">
           <label class="compact-file-button">
             Import Excel / CSV
-            <input id="bulk-index-file" type="file" accept=".xlsx,.xls,.csv,.tsv,text/csv,text/tab-separated-values" hidden />
+            <input id="bulk-index-file" type="file" accept=".xlsx,.xls,.csv,.tsv,text/csv,text/tab-separated-values" class="visually-hidden-file" />
           </label>
           <span>For a two-column sheet, use Filename/Description first and Date second. Full copied paths and common filename separators are cleaned for the Description preview.</span>
         </div>
