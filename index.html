@@ -194,6 +194,7 @@
               </div>
               <div class="manifest-actions">
                 <button id="reapply-prep-order" type="button" disabled>Reapply prepIndex order</button>
+                <button id="complete-build-prep" type="button" disabled>Complete prepIndex from loaded PDFs</button>
                 <span id="prep-reconcile-summary" class="validation-summary">No prepIndex loaded.</span>
               </div>
             </div>
@@ -436,14 +437,24 @@
               <input id="reorder-refresh-index-links" type="checkbox" checked disabled />
               Create/refresh index links
             </label>
+            <label class="file-button">Import original prepIndex<input id="reorder-prep-index" type="file" accept=".xlsx,.xls" hidden /></label>
+            <button id="reorder-clear-prep" disabled>Clear prepIndex</button>
+            <button id="reorder-export-prep" disabled>Export prepIndex draft</button>
+            <label class="inline-check"><input id="reorder-package" type="checkbox" checked />Revision ZIP</label>
             <label class="output-name-label">
               Output
               <input id="reorder-output-name" type="text" value="Reordered Binder.pdf" />
             </label>
-            <button id="reorder-download" class="primary" disabled>Build reordered binder</button>
+            <button id="reorder-download" class="primary" disabled>Build revision ZIP</button>
             <span id="reorder-status" class="status">Open an existing tabbed binder to begin.</span>
           </div>
 
+          <section class="card edit-preparation-panel">
+            <div class="panel-heading manifest-heading"><h2>Preparation check</h2><span id="reorder-prep-summary" class="index-detection-summary">Open an existing binder.</span></div>
+            <label class="inline-check"><input id="reorder-allow-mismatch" type="checkbox" disabled />Allow build despite reviewed metadata/index issues (unverified automatic links omitted)</label>
+            <div class="table-wrap"><table class="index-table"><thead><tr><th>Check</th><th>Position</th><th>Expected</th><th>Actual</th></tr></thead><tbody id="reorder-prep-issues"></tbody></table></div>
+            <details><summary>Review / edit source metadata</summary><div class="table-wrap"><table class="index-table"><thead><tr><th>Source</th><th>Filename / provenance</th><th>Description</th><th>Display date</th></tr></thead><tbody id="reorder-source-metadata"></tbody></table></div></details>
+          </section>
           <section class="card reorder-summary-panel">
             <div class="panel-heading manifest-heading">
               <div>
@@ -532,14 +543,24 @@
               <input id="sync-create-bookmarks" type="checkbox" checked />
               Rebuild INDEX/TAB bookmarks
             </label>
+            <label class="file-button">Import original prepIndex<input id="sync-prep-index" type="file" accept=".xlsx,.xls" hidden /></label>
+            <button id="sync-clear-prep" disabled>Clear prepIndex</button>
+            <button id="sync-export-prep" disabled>Export prepIndex draft</button>
+            <label class="inline-check"><input id="sync-package" type="checkbox" checked />Revision ZIP</label>
             <label class="output-name-label">
               Output
               <input id="sync-output-name" type="text" value="Synced Binder.pdf" />
             </label>
-            <button id="sync-download" class="primary" disabled>Build synced binder</button>
+            <button id="sync-download" class="primary" disabled>Build revision ZIP</button>
             <span id="sync-status" class="status">Open an existing binder and a new index to begin.</span>
           </div>
 
+          <section class="card edit-preparation-panel">
+            <div class="panel-heading manifest-heading"><h2>Preparation check</h2><span id="sync-prep-summary" class="index-detection-summary">Open an existing binder.</span></div>
+            <label class="inline-check"><input id="sync-allow-mismatch" type="checkbox" disabled />Allow build despite reviewed metadata/index issues (unverified automatic links omitted)</label>
+            <div class="table-wrap"><table class="index-table"><thead><tr><th>Check</th><th>Position</th><th>Expected</th><th>Actual</th></tr></thead><tbody id="sync-prep-issues"></tbody></table></div>
+            <details><summary>Review / edit source metadata</summary><div class="table-wrap"><table class="index-table"><thead><tr><th>Source</th><th>Filename / provenance</th><th>Description</th><th>Display date</th></tr></thead><tbody id="sync-source-metadata"></tbody></table></div></details>
+          </section>
           <section class="card sync-summary-panel">
             <div class="panel-heading manifest-heading">
               <div>
@@ -655,7 +676,7 @@
         </section>
 
       </main>
-      <footer class="app-footer">PDF Binder Tool <span>v0.18.1</span></footer>
+      <footer class="app-footer">PDF Binder Tool <span>v0.19.0</span></footer>
     </div>
 
 

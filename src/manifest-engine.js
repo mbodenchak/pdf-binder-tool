@@ -54,7 +54,7 @@ function tabularRows(XLSX,sheet,required) {
   const headers=grid[header].map(key);
   return grid.slice(header+1).map(cells=>Object.fromEntries(headers.map((h,i)=>[h,cells[i]??''])));
 }
-export function readPrepWorkbook(XLSX,workbook) {
+export function readPrepWorkbook(XLSX,workbook,{allowPartial=false}={}) {
   const sheet=workbook.Sheets['Binder Manifest'];
   if(!sheet) throw new Error('Workbook needs a Binder Manifest sheet.');
   const rows=tabularRows(XLSX,sheet,['Order','Filename','Description','Date']);
@@ -66,7 +66,7 @@ export function readPrepWorkbook(XLSX,workbook) {
   if(!sections.length) throw new Error('Binder Manifest is empty. Recalculate and save in Excel.');
   const names=new Set(), ids=new Set();
   sections.forEach((r,i)=>{
-    if(r.order!==i+1 || !r.filename.trim()) throw new Error('Binder Manifest Order must be consecutive 1–N with a filename in every row.');
+    if((allowPartial?(!Number.isInteger(r.order)||r.order<1||(i>0&&sections[i-1].order===r.order)):r.order!==i+1) || !r.filename.trim()) throw new Error('Binder Manifest Order must be consecutive 1–N with a filename in every row.');
     const name=r.filename.toLowerCase();
     if(names.has(name)) throw new Error(`Duplicate manifest filename: ${r.filename}`); names.add(name);
     if(r.documentId && ids.has(r.documentId)) throw new Error(`Duplicate document ID: ${r.documentId}`);

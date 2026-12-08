@@ -1,4 +1,34 @@
-# PDF Binder Tool — browser-only MVP v0.18.1
+# PDF Binder Tool — browser-only MVP v0.19.0
+
+## v0.19.0 — Reorder, Sync and incomplete prepIndex recovery
+
+Reorder Binder and Sync to New Index now use the shared manifest engine. The compact navigation and version footer remain unchanged. All processing stays local to the browser.
+
+### Reorder
+
+1. Open the original binder. Optionally import its ORIGINAL prepIndex (v2/v3), not the proposed draft for the new binder. Complete workbooks are checked against original numbered index metadata and associated by original position. Review source metadata in the expandable table; edit descriptions or display dates against the actual records when needed.
+2. Move records using the existing drag/arrows/position controls. Original filenames (when known), document IDs and manual Excel overrides follow the source document, not the tab position. Physical TAB assets stay positional.
+3. Export prepIndex draft, copy Index Output B:C into Word and load the revised index PDF. A stale index is checked against the proposed order even without a workbook. Normal Build is blocked for description/date/structure discrepancies. Explicit override is recorded; unverified automatic index links are not generated. Valid manual link mappings may be used after review and are cleared when actual order changes. Existing replacement-index structural checks still apply.
+4. Build revision ZIP (default) or uncheck Revision ZIP for separate PDF and XLSX downloads. The ZIP includes the completed PDF, reusable prepIndex v3 workbook, JSON manifest (original/final positions and actual page ranges) and CSV change log.
+
+### Sync
+
+1. Open the original binder and optionally its original prepIndex. Load the replacement index, any new documents and extra positional tabs as needed.
+2. The new index defines final order. Unique normalized description AND date matches are proposed first (including moves across old positions). The previous sequence/fuzzy matcher fills remaining candidates. Select sources manually for ambiguous matches; edit source metadata separately from the new index. The tool checks each selected source against the new index, not simply the index against itself. Similar descriptions, dates and repeated metadata may still need human review. Approval of omitted originals remains separate; unused new PDFs and duplicate source assignments block Build.
+3. Export a draft when the mapping is complete, even before extra tabs are supplied or reconciliation is resolved. Revise the Word index if necessary and load it again (review assignments again after replacement). Build only when ready, or explicitly review/override unresolved metadata discrepancies. Automatic links are suppressed for unresolved index/identity issues. Revisions carry retained IDs, new IDs for new PDFs, position and page ranges, and changes compared with the original source records.
+
+### Incomplete workbooks
+
+- Reorder, Sync and Insert accept a consistent subset of an original prepIndex. Partial records match uniquely on the original index description + date, **not** on their potentially renumbered spreadsheet positions. Ambiguous or unmatched workbook records block until the workbook is corrected or cleared. Missing records are reconstructed using the original index and marked with placeholder filenames. Explicit review is required before building a recovered partial workbook. A full workbook without a readable original index also requires review.
+- In Build, load all original PDFs and the incomplete workbook. Review the loaded order and metadata. If every workbook filename is loaded exactly once and additional PDFs are present, choose **Complete prepIndex from loaded PDFs** and confirm to adopt the current order/metadata, including additional records. This is a deliberate new draft baseline, not an automatic chronology sort or a cumulative audit log. A missing expected file cannot be silently discarded using this action. Export the updated draft before revising Word.
+- The original filenames cannot be recovered from a merged PDF; `[Recovered TAB n]` names are placeholders. A matched index is a metadata check, not proof of underlying source content. A partial spreadsheet must be internally consistent and recalculated/saved in Excel. A manifest-only sheet may retain gaps in original positions; partial matching does not trust them. Missing or ambiguous source metadata still requires human review. Insert does not yet have a full editor for original source metadata; correct its source workbook if needed.
+
+### Deployment and verification
+
+**Overlay this release on your existing Git repository without deleting package-lock.json, .git or .github.** The repaired lockfile is not present in the supplied source archive; dependency declarations are unchanged. Run `npm install --package-lock-only`, `npm ci`, `npm test`, `npm run build`, then commit including the updated lockfile. Do not use a deletion-based sync.
+
+25 dependency-free automated tests pass, including partial recovery, ambiguous matches, exact date-aware Sync matching, ID/override retention and stale index checks. Chromium smoke testing used simulated parsed records with PDF/XLSX libraries stubbed; verified Reorder/Sync build gates, draft availability and override/link behavior. No complete real PDF/Excel round trip or production build was performed in the packaging environment; test locally. Split PDF and Split into Volumes remain the v0.20 milestone.
+
 
 
 

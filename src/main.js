@@ -5,6 +5,7 @@ import { PDFArray, PDFDocument, PDFHexString, PDFName } from 'pdf-lib';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { parsePrepFilename, readPrepWorkbook, createBinderManifest, buildPrepWorkbook } from './manifest-engine.js';
+import { recoverSourceRecords, makeEditManifest, newSourceRecord, checkEditRevision, exactSyncAssignments, syncIdentityIssues } from './edit-manifest.js';
 import { compareContentIndex, reconciliationSignature } from './build-reconciliation.js';
 import { recoverInsertRecord, compareInsertIndex, createInsertRevision, proposeChronologicalInsert, planInsertOperations } from './insert-manifest.js';
 
@@ -252,6 +253,7 @@ const insertState = {
 };
 
 const reorderState = {
+  prepIndex:null, prepError:null, prepLoading:false, prepToken:0, metadataEdits:new Map(), editRevision:0, issueSignature:null, building:false,
   file: null,
   bytes: null,
   pageCount: 0,
@@ -270,6 +272,7 @@ const reorderState = {
 };
 
 const syncState = {
+  prepIndex:null, prepError:null, prepLoading:false, prepToken:0, metadataEdits:new Map(), editRevision:0, issueSignature:null, building:false, tabsLoading:false,
   file: null,
   bytes: null,
   pageCount: 0,
@@ -512,6 +515,7 @@ els.reorderIndex.addEventListener('change', async (event) => {
   event.target.value = '';
 });
 els.clearReorderIndex.addEventListener('click', () => {
+  reorderState.editRevision++;
   reorderState.replacementIndexFile = null;
   reorderState.replacementIndexInfo = null;
   reorderState.replacementIndexLoading = false;
@@ -560,6 +564,8 @@ els.syncApproveOmissions.addEventListener('change', () => {
 });
 els.syncCreateBookmarks.addEventListener('change', renderSyncWorkspace);
 els.syncDownload.addEventListener('click', buildSyncedBinder);
+for(const mode of ['reorder','sync']) wireEditManifestControls(mode);
+document.getElementById('complete-build-prep').addEventListener('click',completeBuildPrep);
 
 els.volumesBinder.addEventListener('change', async (event) => {
   const [file] = event.target.files;
@@ -666,7 +672,7 @@ function getManualIndexContext(mode) {
         data: null,
         pageIndexes: Array.from({ length: pageCount }, (_, index) => index),
         automaticRows: reorderState.replacementIndexInfo?.rows || [],
-        destinationLabels: reorderState.items.map((item) => item.description || `Position ${reorderState.items.indexOf(item) + 1}`),
+        destinationLabels: reorderState.items.map((item) => editSource('reorder').records.find(r=>r.order===item.originalPosition)?.description || item.description || `Position ${reorderState.items.indexOf(item) + 1}`),
       };
     }
     const pages = reorderState.frontMatterPageIndexes || [];
@@ -679,7 +685,7 @@ function getManualIndexContext(mode) {
       data: reorderState.bytes.slice(),
       pageIndexes: [...pages],
       automaticRows: reorderState.indexRows || [],
-      destinationLabels: reorderState.items.map((item) => item.description || `Position ${reorderState.items.indexOf(item) + 1}`),
+      destinationLabels: reorderState.items.map((item) => editSource('reorder').records.find(r=>r.order===item.originalPosition)?.description || item.description || `Position ${reorderState.items.indexOf(item) + 1}`),
     };
   }
   return null;
@@ -3167,7 +3173,7 @@ async function importBuildPrepIndex(event) {
   if (!file) return;
 
   try {
-    const parsed = await readPrepIndexFile(file);
+    const parsed = await readPrepIndexFile(file,{allowPartial:true});
     buildState.prepIndex = parsed;
     buildState.prepIndexFileName = file.name;
     buildState.manifest = parsed;
@@ -3192,13 +3198,13 @@ async function importBuildPrepIndex(event) {
   }
 }
 
-async function readPrepIndexFile(file) {
+async function readPrepIndexFile(file, options={}) {
   const lower = file.name.toLowerCase();
   if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls')) {
     throw new Error('prepIndex must be an Excel workbook (.xlsx or .xls).');
   }
   const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-  return { ...readPrepWorkbook(XLSX, workbook), sourceFile: file.name };
+  return { ...readPrepWorkbook(XLSX, workbook, options), sourceFile: file.name };
 }
 
 function clearBuildPrepIndex() {
@@ -3210,6 +3216,17 @@ function clearBuildPrepIndex() {
   updateBuildStatusSummary();
 }
 
+function contentRecoveryPossible(reconciliation){
+  return !!reconciliation.content.exactMatches&&!reconciliation.content.missing?.length&&!!reconciliation.content.extra?.length&&!findDuplicateNames(buildState.entries.map(e=>e.file.name)).length;
+}
+function completeBuildPrep(){
+  const rec=getPrepReconciliation();if(!contentRecoveryPossible(rec))return;
+  if(!window.confirm(`Complete the imported prepIndex with ${rec.content.extra.length} additional loaded PDFs? Current binder order and displayed metadata will become the new authoritative manifest. Review the order and date values first.`))return;
+  const prior=buildState.prepIndex.sections;
+  const manifest=createBinderManifest(buildState.entries.map(e=>({filename:e.file.name,description:e.description,date:e.date,documentId:e.documentId||e.id})),prior,{state:'draft',source:buildState.prepIndexFileName});
+  buildState.prepIndex={...buildState.prepIndex,sections:manifest.sections};buildState.manifest=buildState.prepIndex;els.allowPrepMismatch.checked=false;
+  applyBuildManifestMetadata();renderBuildTable();updateBuildStatusSummary();
+}
 function reapplyPrepIndexOrder() {
   if (!buildState.prepIndex?.sections?.length) return;
   buildState.manifest = buildState.prepIndex;
@@ -3418,6 +3435,7 @@ function renderPrepReconciliation() {
   const reconciliation = gate.reconciliation;
   els.clearBuildPrepIndex.disabled = !reconciliation.active;
   els.reapplyPrepOrder.disabled = !reconciliation.active || !buildState.entries.length;
+  document.getElementById('complete-build-prep').disabled=!reconciliation.active||!contentRecoveryPossible(reconciliation);
   els.allowPrepMismatch.disabled = !reconciliation.blocking || buildState.indexLoading;
   if (!reconciliation.blocking) els.allowPrepMismatch.checked = false;
   const content = reconciliation.content;
@@ -4636,39 +4654,22 @@ function insertDateKey(value) {
   return month?`${month[1].padStart(2,'0')}/${month[2]}`:canonicalBuildMatchDate(v)||v.replace(/\s*-\s*/g,'-');
 }
 function getInsertBaseItems() {
-  const imported=insertState.prepIndex?.sections;
-  return insertState.sourceSections.map((section,i)=>{
-    const matches=insertState.indexRows.filter(row=>row.number===section.originalPosition);
-    const record=imported?.length===insertState.sourceSections.length?{...imported[i],documentId:imported[i].documentId||section.documentId}:recoverInsertRecord(section,matches.length===1?matches[0]:null);
-    return {kind:'existing',originalPosition:section.originalPosition,sourceSection:section,record,description:record.description,change:''};
-  });
+  const source=recoverSourceRecords(insertState.sourceSections,insertState.indexRows,insertState.prepIndex?.sections||null);
+  return insertState.sourceSections.map((section,i)=>{const record=source.records[i];return {kind:'existing',originalPosition:section.originalPosition,sourceSection:section,record,description:record.description,change:''};});
 }
 async function importInsertPrep(event) {
   const [file]=event.target.files; event.target.value='';
   if(!file || !insertState.file || insertState.analyzing || insertState.building) return;
   const token=++insertState.prepToken;
   insertState.prepLoading=true;insertState.prepIndex=null;insertState.prepError=null;els.allowInsertMismatch.checked=false;renderInsertWorkspace();
-  try {const workbook=await readPrepIndexFile(file);if(token!==insertState.prepToken)return;insertState.prepIndex=workbook;}
+  try {const workbook=await readPrepIndexFile(file,{allowPartial:true});if(token!==insertState.prepToken)return;insertState.prepIndex=workbook;}
   catch(error){if(token===insertState.prepToken)insertState.prepError=friendlyError(error);}
   finally {if(token===insertState.prepToken){insertState.prepLoading=false;renderInsertWorkspace();}}
 }
 function getInsertSourceCheck() {
-  const prior=insertState.prepIndex?.sections;
-  const hard=[],issues=[];
+  const {hard,issues}=recoverSourceRecords(insertState.sourceSections,insertState.indexRows,insertState.prepIndex?.sections||null);
   if(insertState.prepLoading)hard.push('prepIndex is loading.');
   if(insertState.prepError)hard.push(`Could not import prepIndex: ${insertState.prepError}. Clear or replace it.`);
-  if(prior) {
-    if(prior.length!==insertState.sourceSections.length) hard.push(`Existing prepIndex has ${prior.length} records; binder has ${insertState.sourceSections.length} detected positions. Import the workbook for the ORIGINAL binder.`);
-    else if(validateSequentialIndexRows(insertState.indexRows,prior.length).ok) {
-      const mismatches=compareInsertIndex(prior,insertState.indexRows,insertDescriptionKey,insertDateKey);
-      if(mismatches.length) {
-        hard.push('Original binder index and imported prepIndex disagree. Correct or clear the source workbook before assigning records by position.');
-        issues.push(...mismatches.map(x=>({...x,check:`Original ${x.check.toLowerCase()}`})));
-      }
-    } else issues.push({check:'Original index unverified',position:'',expected:'Original binder rows match prepIndex',actual:'Original index could not be parsed as sequential rows; confirm this is the correct workbook.'});
-  } else if(insertState.sourceSections.length) {
-    if(!validateSequentialIndexRows(insertState.indexRows,insertState.sourceSections.length).ok) issues.push({check:'Original metadata incomplete',position:'',expected:'Original prepIndex or complete numbered index',actual:'No reliable full index detected; recovered names/metadata require review.'});
-  }
   return {hard,issues};
 }
 function makeInsertManifest(plan,state='draft',validation={}) {
@@ -4714,11 +4715,11 @@ function renderInsertPreparation(plan,prep) {
   els.clearInsertPrep.disabled=(!insertState.prepIndex&&!insertState.prepError&&!insertState.prepLoading)||insertState.building;
   els.exportInsertPrep.disabled=!loaded||!prep.manifest||!insertState.operations.length||insertState.building;
   els.chronologicalInsert.disabled=!loaded||!!prep.source.hard.length||!insertState.operations.length||insertState.building;
-  const sig=JSON.stringify([prep.source.hard,prep.issues,plan.items.map(i=>i.kind==='existing'?i.record.filename:[i.operation.id,i.operation.position,i.operation.action,i.operation.description,i.operation.date,i.operation.manualSort]),insertState.replacementIndexFile?.name,insertState.replacementIndexFile?.lastModified]);
+  const sig=JSON.stringify([prep.source.hard,prep.issues,plan.items.map(i=>i.kind==='existing'?[i.record.filename,i.record.description,i.record.date,i.record.documentId]:[i.operation.id,i.operation.position,i.operation.action,i.operation.description,i.operation.date,i.operation.manualSort]),insertState.replacementIndexFile?.name,insertState.replacementIndexFile?.lastModified]);
   if(sig!==insertState.issueSignature){els.allowInsertMismatch.checked=false;insertState.issueSignature=sig;}
   els.allowInsertMismatch.disabled=!loaded||!prep.issues.length||!!prep.source.hard.length||insertState.building;
   const recovered=prep.manifest?.sections.filter(r=>r.sourceKind==='recovered').length||0;
-  const source=insertState.prepIndex?`${insertState.prepIndex.sourceFile} — positional metadata`:loaded?'No original prepIndex; recovered names are placeholders, not actual source filenames.':'No binder loaded.';
+  const source=insertState.prepIndex?`${insertState.prepIndex.sourceFile} — original source metadata`:loaded?'No original prepIndex; recovered names are placeholders, not actual source filenames.':'No binder loaded.';
   const index=prep.indexChecked?(prep.indexMatches?'Final index matches proposed metadata.':'Final index differs from proposed metadata; upload the revised PDF.'):'Final index not checked.';
   els.insertPrepSummary.textContent=[source,recovered?`${recovered} original filename(s) unknown.`:'',...prep.source.hard,loaded?index:''].filter(Boolean).join(' ');
   els.insertPrepIssues.innerHTML=prep.issues.length?prep.issues.map(i=>`<tr><td>${escapeHtml(String(i.check))}</td><td>${escapeHtml(String(i.position??''))}</td><td>${escapeHtml(String(i.expected??''))}</td><td>${escapeHtml(String(i.actual??''))}</td></tr>`).join(''):'<tr><td colspan="4" class="empty-cell">No unresolved preparation issues detected.</td></tr>';
@@ -4923,7 +4924,7 @@ function renderInsertWorkspace() {
   renderInsertPreviewTable(plan,prep.manifest);
 
   els.insertRefreshIndexLinks.disabled = !validation.indexCheck.canRefresh || insertState.replacementIndexLoading || !(prep.indexMatches || validation.indexCheck.manual);
-  const refreshWillRun = validation.indexCheck.canRefresh && els.insertRefreshIndexLinks.checked && (prep.indexMatches || validateManualActiveLinks('insert',plan.items.length)?.canRefresh);
+  const refreshWillRun = validation.indexCheck.canRefresh && els.insertRefreshIndexLinks.checked && ((prep.indexMatches&&!prep.source.issues.some(i=>['Original index unverified','Original metadata incomplete'].includes(i.check))) || validateManualActiveLinks('insert',plan.items.length)?.canRefresh);
   els.insertDownload.disabled = !validation.ok || insertState.building;
 
   if (insertState.analyzing) return;
@@ -5174,7 +5175,7 @@ async function buildInsertedBinder() {
     const indexState = getInsertIndexLinkState(plan.items.length);
     const activeIndexRows = getInsertActiveIndexLinks();
     let refreshedLinks = 0;
-    if (indexState.canRefresh && els.insertRefreshIndexLinks.checked && (prep.indexMatches || validateManualActiveLinks('insert',plan.items.length)?.canRefresh)) {
+    if (indexState.canRefresh && els.insertRefreshIndexLinks.checked && ((prep.indexMatches&&!prep.source.issues.some(i=>['Original index unverified','Original metadata incomplete'].includes(i.check))) || validateManualActiveLinks('insert',plan.items.length)?.canRefresh)) {
       const actionWord = insertState.replacementIndexFile ? 'Creating' : 'Refreshing';
       setInsertStatus(`${actionWord} ${activeIndexRows.length} index link${activeIndexRows.length === 1 ? '' : 's'}…`);
       activeIndexRows.forEach((row) => {
@@ -5244,12 +5245,117 @@ async function buildInsertedBinder() {
 // Sync Binder to New Index workflow (v0.13.0)
 // ---------------------------------------------------------------------------
 
+// Shared revision controls for Reorder and Sync. Source metadata stays separate
+// from the new index, so selecting an incorrect source cannot self-validate.
+function editState(mode){return mode==='sync'?syncState:reorderState;}
+function editEl(mode,suffix){return document.getElementById(`${mode}-${suffix}`);}
+function editRender(mode){return mode==='sync'?renderSyncWorkspace():renderReorderWorkspace();}
+function editStatus(mode,message,type=''){return mode==='sync'?setSyncStatus(message,type):setReorderStatus(message,type);}
+function resetEditManifest(s){s.prepToken++;s.prepIndex=null;s.prepError=null;s.prepLoading=false;s.metadataEdits.clear();s.editRevision++;s.issueSignature=null;}
+function editSource(mode){
+  const s=editState(mode), rows=mode==='sync'?s.oldIndexRows:s.indexRows;
+  const source=recoverSourceRecords(s.sourceSections,rows,s.prepIndex?.sections||null);
+  source.prior=source.records.map(r=>({...r}));
+  source.records=source.records.map(r=>({...r,...s.metadataEdits.get(`old:${r.order}`)}));
+  if(s.prepLoading)source.hard.push('Original prepIndex is loading.');
+  if(s.prepError)source.hard.push(`Could not import original prepIndex: ${s.prepError}. Clear or replace it.`);
+  return source;
+}
+function editSyncSources(source=editSource('sync')){
+  return [...source.records.map(r=>({...r,sourceKey:`old:${r.order}`,sourceType:'old',sourceId:r.order,originalPosition:r.order})),
+    ...syncState.newFiles.map(e=>({...newSourceRecord(e),sourceKey:`new:${e.id}`,sourceType:'new',sourceId:e.id}))];
+}
+function getEditPreparation(mode){
+  const s=editState(mode), source=editSource(mode), issues=[...source.issues];
+  const rows=mode==='sync'?(s.newIndexInfo?.rows||[]):getReorderActiveIndexRows();
+  const indexPresent=mode==='sync'?!!s.newIndexFile:!!s.replacementIndexFile||!!s.frontMatterPageIndexes.length;
+  const pending=s.analyzing||s.prepLoading||(mode==='sync'?s.indexLoading:s.replacementIndexLoading);
+  const result={source,issues,manifest:null,indexPresent,indexChecked:false,indexMatches:null,index:null};
+  if(pending||source.hard.length||s.error||!source.records.length)return result;
+  let entries=[];
+  if(mode==='reorder'){
+    entries=s.items.map(i=>{const r=source.records.find(r=>r.order===i.originalPosition);return r?{...r,originalPosition:i.originalPosition}:null;});
+  }else{
+    const sources=editSyncSources(source), used=new Set();
+    if(!validateSequentialIndexRows(rows).ok)return result;
+    entries=rows.map(r=>{const a=s.assignments.get(r.number), item=sources.find(x=>x.sourceKey===a?.sourceKey);if(!item||used.has(item.sourceKey))return null;used.add(item.sourceKey);return item;});
+    issues.push(...syncIdentityIssues(sources,rows,s.assignments));
+  }
+  if(!entries.length||entries.some(r=>!r))return result;
+  entries=entries.map((r,i)=>{const tab=mode==='sync'?getSyncTabAsset(i+1):null;return {...r,tabFilename:tab?.kind==='extra'?tab.extraTab.file.name:(source.prior[i]?.tabFilename||'')};});
+  const manifest=makeEditManifest(entries,source.prior,{state:'draft',operation:mode==='sync'?'Sync':'Reorder',source:s.prepIndex?.sourceFile||'',binderFilename:sanitizePdfFilename(editEl(mode,'output-name').value||'Edited Binder.pdf')});
+  if(mode==='reorder'&&getManualActiveLinks('reorder')!=null)issues.push({check:'Manual link review',position:'',expected:'Confirm all manually assigned destinations',actual:'Manual link rectangles and targets are not verified by numbered-row metadata.'});
+  const checked=checkEditRevision(manifest,rows,indexPresent,issues);
+  return {...result,...checked,manifest};
+}
+function applyEditGate(mode,prep,errors,warnings){
+  const s=editState(mode), allow=editEl(mode,'allow-mismatch');
+  const sig=JSON.stringify([s.editRevision,prep.source.records,prep.manifest?.sections.map(r=>[r.filename,r.documentId,r.description,r.date,r.order,r.tabFilename]),mode==='sync'?[...s.assignments]:s.items.map(i=>i.originalPosition),mode==='sync'?s.newIndexInfo?.rows:getReorderActiveIndexRows(),s.manualIndexMappings,prep.source.hard,prep.issues]);
+  if(s.issueSignature!==sig){allow.checked=false;s.issueSignature=sig;}
+  errors.push(...prep.source.hard);
+  if(s.sourceSections.some(x=>!x.pageIndexes.length))errors.push('A source tab has no content pages; verify binder structure.');
+  if(!prep.manifest)errors.push('Complete the source mapping before building.');
+  if(prep.manifest?.sections.some(r=>/^REVIEW: DUPLICATE FILENAME/i.test(r.status)))errors.push('Duplicate final filenames prevent a reusable prepIndex. Resolve the duplicate source names first.');
+  if(prep.issues.length&&!allow.checked)errors.push('Preparation check has unresolved issues. Correct the metadata/index or explicitly approve review.');
+  if(prep.issues.length&&allow.checked)warnings.push('Reviewed mismatch override enabled. Unverified automatic index links will be omitted.');
+}
+function renderEditPreparation(mode,prep){
+  const s=editState(mode), loaded=!!s.sourceSections.length&&!s.analyzing&&!s.error, allow=editEl(mode,'allow-mismatch');
+  editEl(mode,'prep-index').disabled=!loaded||s.prepLoading||s.building;
+  editEl(mode,'clear-prep').disabled=(!s.prepIndex&&!s.prepError&&!s.prepLoading)||s.building;
+  editEl(mode,'export-prep').disabled=!prep.manifest||s.building;
+  allow.disabled=!prep.manifest||!prep.issues.length||!!prep.source.hard.length||s.building;
+  editEl(mode,'prep-summary').textContent=[s.prepIndex?`${s.prepIndex.sourceFile}: ${prep.source.matched} original records matched.`:loaded?'No original prepIndex: metadata recovered from original index, not verified source files.':'Open an existing binder.',prep.source.recovered?`${prep.source.recovered} original filenames unknown.`:'',...prep.source.hard,prep.indexChecked?(prep.indexMatches?'Final index matches proposed metadata.':'Final index differs from proposed metadata.'):'Final index not checked.'].filter(Boolean).join(' ');
+  editEl(mode,'prep-issues').innerHTML=prep.issues.length?prep.issues.map(i=>`<tr><td>${escapeHtml(String(i.check))}</td><td>${escapeHtml(String(i.position??''))}</td><td>${escapeHtml(String(i.expected??''))}</td><td>${escapeHtml(String(i.actual??''))}</td></tr>`).join(''):'<tr><td colspan="4" class="empty-cell">No unresolved metadata issues detected.</td></tr>';
+  const tbody=editEl(mode,'source-metadata');tbody.innerHTML='';
+  const sources=mode==='sync'?editSyncSources(prep.source):prep.source.records.map(r=>({...r,sourceKey:`old:${r.order}`,sourceType:'old',sourceId:r.order}));
+  for(const r of sources){
+    const tr=document.createElement('tr');tr.innerHTML=`<td>${r.sourceType==='old'?'Original TAB '+r.sourceId:'New PDF'}</td><td>${escapeHtml(r.filename)}${r.recovered?'<span class="tab-bookmark">Reconstructed filename — original unknown</span>':''}</td><td><input class="edit-source-description" type="text" aria-label="Source description" value="${escapeHtml(r.description||'')}" /></td><td><input class="edit-source-date" type="text" aria-label="Source display date" value="${escapeHtml(r.date||'')}" /></td>`;
+    for(const [field,cls] of [['description','description'],['date','date']])tr.querySelector(`.edit-source-${cls}`).addEventListener('change',event=>{
+      const value=event.target.value.trim();if(!value){event.target.value=r[field];return;}
+      if(r.sourceType==='new'){const entry=s.newFiles.find(e=>e.id===r.sourceId);if(entry)entry[field]=value;}
+      else s.metadataEdits.set(r.sourceKey,{...s.metadataEdits.get(r.sourceKey),[field]:value});
+      s.editRevision++;if(mode==='sync')recomputeSyncProposal();editRender(mode);
+    });tbody.append(tr);
+  }
+}
+function canAutoEditLinks(prep){return !!prep.indexMatches&&!prep.issues.some(i=>['Ambiguous sync identity','Uncertain sync assignment','Original index unverified','Original metadata incomplete','Manual link review'].includes(i.check));}
+function editValidation(mode,prep,allowLinks){return {issues:prep.issues,override:!!prep.issues.length&&editEl(mode,'allow-mismatch').checked,indexPresent:prep.indexPresent,indexChecked:prep.indexChecked,indexMatches:prep.indexMatches,prepIndexImported:!!editState(mode).prepIndex,automaticLinksSuppressed:prep.indexPresent&&!allowLinks,manualLinksReviewed:mode==='reorder'&&getManualActiveLinks('reorder')!=null&&editEl(mode,'allow-mismatch').checked};}
+function wireEditManifestControls(mode){
+  const s=editState(mode);
+  editEl(mode,'prep-index').addEventListener('change',async event=>{
+    const [file]=event.target.files;event.target.value='';if(!file||s.building||s.analyzing)return;
+    const token=++s.prepToken;s.prepLoading=true;s.prepError=null;s.prepIndex=null;s.metadataEdits.clear();s.editRevision++;editRender(mode);
+    try{const prep=await readPrepIndexFile(file,{allowPartial:true});if(token===s.prepToken)s.prepIndex=prep;}
+    catch(e){if(token===s.prepToken)s.prepError=friendlyError(e);}
+    finally{if(token===s.prepToken){s.prepLoading=false;if(mode==='sync')recomputeSyncProposal({preserveManual:false});editRender(mode);}}
+  });
+  editEl(mode,'clear-prep').addEventListener('click',()=>{resetEditManifest(s);if(mode==='sync')recomputeSyncProposal({preserveManual:false});editRender(mode);});
+  editEl(mode,'allow-mismatch').addEventListener('change',()=>editRender(mode));
+  editEl(mode,'package').addEventListener('change',()=>{editEl(mode,'download').textContent=editEl(mode,'package').checked?'Build revision ZIP':'Build PDF + prepIndex';});
+  editEl(mode,'export-prep').addEventListener('click',()=>{
+    try{const prep=getEditPreparation(mode);if(!prep.manifest)throw new Error('Complete source mapping first.');prep.manifest.validation=editValidation(mode,prep,!!prep.indexMatches);prep.manifest.validation.override=false;
+      downloadBlob(new Blob([prepWorkbookBytes(prep.manifest)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),`${stripExtension(prep.manifest.binderFilename)} - prepIndex draft.xlsx`);
+      editStatus(mode,'Draft prepIndex exported. Copy Index Output B:C to Word. Do not import this draft as the original binder workbook.','success');
+    }catch(e){editStatus(mode,`Could not export draft: ${friendlyError(e)}`,'error');}
+  });
+}
+function recordEditPages(manifest,position,tabStart,contentStart,end){if(end<=contentStart)throw new Error(`No content pages copied at position ${position}.`);Object.assign(manifest.sections[position-1],{tabPage:tabStart+1,tabStartPage:tabStart+1,tabEndPage:contentStart,startPage:contentStart+1,endPage:end,pageCount:end-contentStart});}
+async function downloadEditRevision(mode,manifest,bytes,filename,pageCount,indexPageCount,links){
+  Object.assign(manifest,{pageCount,indexPageCount,indexLinksCreated:links});const stem=stripExtension(filename), workbook=prepWorkbookBytes(manifest);
+  if(editEl(mode,'package').checked){const zip=new JSZip();zip.file(filename,bytes);zip.file(`${stem} - prepIndex.xlsx`,workbook);zip.file('binder-manifest.json',JSON.stringify(manifest,null,2));zip.file('change-log.csv',auditCsv(manifest.changes));downloadBlob(await zip.generateAsync({type:'blob'}),`${stem} - revision.zip`);}
+  else{downloadBlob(new Blob([bytes],{type:'application/pdf'}),filename);downloadBlob(new Blob([workbook],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),`${stem} - prepIndex.xlsx`);}
+}
+function restoreEditRender(mode){const status=editEl(mode,'status'), message=status.textContent,cls=status.className;editRender(mode);status.textContent=message;status.className=cls;}
+
 async function loadSyncBinder(file) {
   if (!isPdfFile(file)) {
     setSyncStatus('The existing binder must be a PDF file.', 'error');
     return;
   }
 
+  if(syncState.building||syncState.analyzing||syncState.indexLoading)return;
+  resetEditManifest(syncState);
   syncState.file = file;
   syncState.bytes = null;
   syncState.pageCount = 0;
@@ -5293,6 +5399,7 @@ async function loadSyncBinder(file) {
         ? Array.from({ length: endPageIndex - startPageIndex + 1 }, (_, offset) => startPageIndex + offset)
         : [];
       return {
+        documentId: makeId(),
         originalPosition: index + 1,
         tabPageIndex: tab.pageIndex,
         tabLabel: tab.label,
@@ -5327,6 +5434,8 @@ async function loadSyncIndex(file) {
     setSyncStatus('The new index must be a PDF file.', 'error');
     return;
   }
+  if(syncState.building||syncState.analyzing||syncState.indexLoading)return;
+  syncState.editRevision++;
   syncState.newIndexFile = file;
   syncState.newIndexInfo = null;
   syncState.indexLoading = true;
@@ -5368,7 +5477,8 @@ function addSyncFiles(files) {
     syncState.newFiles.push({
       id: makeId(),
       file,
-      description: descriptionFromFilenameOrPath(file.name) || humanizeFilename(file.name),
+      description: parsePrepFilename(file.name).description,
+      date: parsePrepFilename(file.name).display,
     });
   });
   recomputeSyncProposal();
@@ -5376,6 +5486,8 @@ function addSyncFiles(files) {
 }
 
 async function addSyncTabs(files) {
+  if(syncState.tabsLoading||syncState.building)return;
+  syncState.tabsLoading=true;
   const pdfs = files.filter(isPdfFile);
   const entries = pdfs.map((file) => ({
     id: makeId(),
@@ -5388,12 +5500,10 @@ async function addSyncTabs(files) {
   syncState.extraTabs.push(...entries);
   sortSyncTabs();
   renderSyncWorkspace();
-  await Promise.all(entries.map(readTabBookmarkTitle));
-  entries.forEach((entry) => {
-    if (entry.tabNumber == null) entry.tabNumber = parseTabNumberFromText(entry.bookmarkTitle);
-  });
-  sortSyncTabs();
-  renderSyncWorkspace();
+  try{
+    await Promise.all(entries.map(readTabBookmarkTitle));
+    entries.forEach((entry) => {if(entry.tabNumber==null)entry.tabNumber=parseTabNumberFromText(entry.bookmarkTitle);});
+  }finally{syncState.tabsLoading=false;sortSyncTabs();renderSyncWorkspace();}
 }
 
 function sortSyncTabs() {
@@ -5462,7 +5572,7 @@ function syncSimilarity(a, b, dateA = '', dateB = '') {
   const na = normalizeSyncText(a);
   const nb = normalizeSyncText(b);
   if (!na || !nb) return 0;
-  if (na === nb) return 1;
+  if (na === nb) { const da=normalizeSyncText(dateA),db=normalizeSyncText(dateB); return da&&db&&da!==db?0.55:1; }
   const setA = syncTokenSet(a);
   const setB = syncTokenSet(b);
   const intersection = [...setA].filter((token) => setB.has(token)).length;
@@ -5530,12 +5640,13 @@ function syncConfidence(score, manual = false) {
 }
 
 function recomputeSyncProposal({ preserveManual = true } = {}) {
-  const oldRows = syncState.oldIndexRows || [];
+  const source = editSource('sync');
+  const oldRows = source.records.map(r=>({...r,number:r.order}));
   const newRows = syncState.newIndexInfo?.rows || [];
   const oldValidation = validateSequentialIndexRows(oldRows, syncState.sourceSections.length);
   const newValidation = validateSequentialIndexRows(newRows);
-  if (!oldValidation.ok || !newValidation.ok) {
-    if (!preserveManual) syncState.assignments = new Map();
+  if (source.hard.length || !oldValidation.ok || !newValidation.ok) {
+    syncState.assignments = new Map();
     return;
   }
 
@@ -5546,8 +5657,8 @@ function recomputeSyncProposal({ preserveManual = true } = {}) {
     });
   }
 
-  const assignments = new Map(manual);
-  const usedSources = new Set([...manual.values()].map((value) => value.sourceKey));
+  const assignments = exactSyncAssignments(editSyncSources(source),newRows,manual);
+  const usedSources = new Set([...assignments.values()].map((value) => value.sourceKey));
   const aligned = alignOldAndNewIndexRows(oldRows, newRows);
   aligned.forEach(({ oldRow, newRow, score }) => {
     if (assignments.has(newRow.number)) return;
@@ -5562,7 +5673,7 @@ function recomputeSyncProposal({ preserveManual = true } = {}) {
   const pairs = [];
   unmatchedRows.forEach((row) => {
     availableFiles.forEach((fileEntry) => {
-      const score = syncSimilarity(fileEntry.description, row.description);
+      const score = syncSimilarity(fileEntry.description, row.description,fileEntry.date,row.date);
       pairs.push({ row, fileEntry, score });
     });
   });
@@ -5582,15 +5693,16 @@ function recomputeSyncProposal({ preserveManual = true } = {}) {
 }
 
 function syncOldRowForPosition(position) {
-  return syncState.oldIndexRows.find((row) => row.number === position) || null;
+  return editSource('sync').records.find(r=>r.order===position)||null;
 }
 
 function syncSourceOptions() {
+  const records=editSource('sync').records;
   const old = syncState.sourceSections.map((section) => {
-    const row = syncOldRowForPosition(section.originalPosition);
+    const row = records.find(r=>r.order===section.originalPosition);
     return {
       key: `old:${section.originalPosition}`,
-      label: `Existing ${section.originalPosition} — ${row?.description || section.tabLabel}`,
+      label: `Existing ${section.originalPosition} — ${row?.description || section.tabLabel} — ${row?.date || 'unknown date'}`,
       type: 'old',
       id: section.originalPosition,
     };
@@ -5638,14 +5750,14 @@ function validateSyncPlan() {
   const warnings = [];
   if (!syncState.file) errors.push('Open the existing binder.');
   if (syncState.analyzing) errors.push('Old binder analysis is still running.');
+  if(syncState.tabsLoading)errors.push('Extra tab analysis is still running.');
   if (syncState.error) errors.push(syncState.error);
   if (!syncState.newIndexFile) errors.push('Add the new index PDF.');
   if (syncState.indexLoading) errors.push('New index analysis is still running.');
   if (syncState.newIndexInfo?.error) errors.push(`Could not analyze the new index: ${syncState.newIndexInfo.error}`);
 
   if (syncState.file && !syncState.analyzing && !syncState.error) {
-    const oldCheck = validateSequentialIndexRows(syncState.oldIndexRows, syncState.sourceSections.length);
-    if (!oldCheck.ok) errors.push(`The old binder index cannot be aligned automatically: ${oldCheck.reason}`);
+    if(!syncState.sourceSections.length)errors.push('No source tabs detected.');
   }
   const newRows = syncState.newIndexInfo?.rows || [];
   if (syncState.newIndexFile && !syncState.indexLoading && !syncState.newIndexInfo?.error) {
@@ -5685,14 +5797,18 @@ function validateSyncPlan() {
     if (reviewAssignments.length) warnings.push(`${reviewAssignments.length} proposed match${reviewAssignments.length === 1 ? '' : 'es'} should be reviewed before building.`);
   }
 
-  return { ok: errors.length === 0, errors, warnings };
+  const prep=getEditPreparation('sync');
+  applyEditGate('sync',prep,errors,warnings);
+  return { ok: errors.length === 0, errors, warnings, prep };
 }
 
 function renderSyncWorkspace() {
   els.clearSyncFiles.disabled = syncState.newFiles.length === 0;
-  els.clearSyncTabs.disabled = syncState.extraTabs.length === 0;
+  els.clearSyncTabs.disabled = syncState.extraTabs.length === 0||syncState.tabsLoading||syncState.building;
+  els.syncTabs.disabled=syncState.tabsLoading||syncState.building;
   els.syncRematch.disabled = syncState.analyzing || syncState.indexLoading || !syncState.file || !syncState.newIndexFile;
   const validation = validateSyncPlan();
+  renderEditPreparation('sync',validation.prep);
   els.syncDownload.disabled = !validation.ok;
 
   if (!syncState.file) {
@@ -5716,7 +5832,7 @@ function renderSyncWorkspace() {
   const tabNote = syncState.extraTabs.length ? `; ${syncState.extraTabs.length} extra tab PDF${syncState.extraTabs.length === 1 ? '' : 's'} loaded` : '';
   els.syncStructureNote.textContent = `${oldNote}; ${newNote}; ${fileNote}${tabNote}. The new index row order defines the final binder order.`;
 
-  renderSyncTable();
+  renderSyncTable(validation.prep);
   renderSyncOmissions();
 
   if (validation.errors.length) setSyncStatus(validation.errors[0], 'error');
@@ -5725,7 +5841,7 @@ function renderSyncWorkspace() {
   else setSyncStatus('Open an existing binder and a new index to begin.');
 }
 
-function renderSyncTable() {
+function renderSyncTable(prep=getEditPreparation('sync')) {
   const rows = syncState.newIndexInfo?.rows || [];
   if (syncState.indexLoading) {
     els.syncBody.innerHTML = '<tr><td colspan="5" class="empty-cell">Analyzing the new index…</td></tr>';
@@ -5791,6 +5907,8 @@ function renderSyncTable() {
     tr.append(sourceCell);
     const confidenceCell = document.createElement('td');
     confidenceCell.innerHTML = `<span class="sync-confidence ${confidence.className}">${escapeHtml(confidence.label)}</span>${assignment && !assignment.manual ? `<span class="sync-score">${Math.round((assignment.score || 0) * 100)}%</span>` : ''}`;
+    const check=prep.index?.rowChecks.get(row.number);
+    if(check==='mismatch'||check==='review'){tr.classList.add(check==='mismatch'?'index-row-mismatch':'index-row-review');const note=document.createElement('span');note.className='tab-bookmark';note.textContent=check==='mismatch'?'Metadata mismatch':'Metadata review';confidenceCell.append(note);}
     tr.append(confidenceCell);
     els.syncBody.append(tr);
   });
@@ -5815,14 +5933,19 @@ function getSyncOldIndexPageIndexes() {
 }
 
 async function buildSyncedBinder() {
+  if(syncState.building)return;
   const validation = validateSyncPlan();
   if (!validation.ok) {
     renderSyncWorkspace();
     return;
   }
 
+  syncState.building=true; els.syncMode.inert=true;
   els.syncDownload.disabled = true;
   try {
+    const prep=validation.prep; const manifest=prep.manifest; manifest.state='built';
+    const allowLinks=canAutoEditLinks(prep);
+    manifest.validation=editValidation('sync',prep,!!allowLinks);
     const output = await createOutputPdfDocument();
     const source = await PDFDocument.load(syncState.bytes.slice(), { updateMetadata: false });
     const newRows = syncState.newIndexInfo.rows;
@@ -5882,10 +6005,11 @@ async function buildSyncedBinder() {
         setSyncStatus(`Adding ${fileEntry.file.name} at final position ${position}…`);
         await appendPdfToOutput(output, fileEntry.file);
       }
+      recordEditPages(manifest,position,tabPageIndex,contentTargets[position-1],output.getPageCount());
     }
 
     setSyncStatus(`Creating ${newRows.length} index link${newRows.length === 1 ? '' : 's'}…`);
-    newRows.forEach((row) => {
+    if(allowLinks)newRows.forEach((row) => {
       const sourcePageIndex = indexStart + row.pageIndex;
       const targetPageIndex = contentTargets[row.number - 1];
       addInternalLinkAnnotation(output, output.getPage(sourcePageIndex), row.rect, targetPageIndex);
@@ -5899,7 +6023,7 @@ async function buildSyncedBinder() {
     setSyncStatus('Saving synced binder…');
     const bytes = await output.save();
     const filename = sanitizePdfFilename(els.syncOutputName.value || 'Synced Binder.pdf');
-    downloadBlob(new Blob([bytes], { type: 'application/pdf' }), filename);
+    await downloadEditRevision('sync',manifest,bytes,filename,output.getPageCount(),syncState.newIndexInfo.pageCount,allowLinks?newRows.length:0);
     const existingUsed = [...syncState.assignments.values()].filter((assignment) => assignment.sourceType === 'old').length;
     const newUsed = [...syncState.assignments.values()].filter((assignment) => assignment.sourceType === 'new').length;
     const omitted = getSyncOmittedOldPositions().length;
@@ -5908,7 +6032,8 @@ async function buildSyncedBinder() {
     console.error(error);
     setSyncStatus(`Could not build the synced binder: ${friendlyError(error)}`, 'error');
   } finally {
-    els.syncDownload.disabled = !validateSyncPlan().ok;
+    syncState.building=false;els.syncMode.inert=false;
+    restoreEditRender('sync');
   }
 }
 
@@ -5923,6 +6048,8 @@ async function loadReorderBinder(file) {
     return;
   }
 
+  if(reorderState.building||reorderState.analyzing||reorderState.replacementIndexLoading)return;
+  resetEditManifest(reorderState);
   reorderState.file = file;
   reorderState.bytes = null;
   reorderState.pageCount = 0;
@@ -5971,6 +6098,7 @@ async function loadReorderBinder(file) {
         ? Array.from({ length: endPageIndex - startPageIndex + 1 }, (_, offset) => startPageIndex + offset)
         : [];
       return {
+        documentId: makeId(),
         originalPosition: index + 1,
         tabPageIndex: tab.pageIndex,
         tabLabel: tab.label,
@@ -6021,6 +6149,8 @@ async function loadReorderReplacementIndex(file) {
     return;
   }
 
+  if(reorderState.building||reorderState.analyzing||reorderState.replacementIndexLoading)return;
+  reorderState.editRevision++;
   reorderState.replacementIndexFile = file;
   reorderState.replacementIndexInfo = null;
   reorderState.manualIndexMappings = null;
@@ -6130,10 +6260,12 @@ function validateReorderPlan() {
   } else if (reorderState.indexRows.length && !indexCheck.canRefresh) {
     warnings.push(`The existing index cannot be safely relinked: ${indexCheck.reason}`);
   } else if (isReorderChanged() && reorderState.indexRows.length) {
-    warnings.push('The existing index text remains in its original order. Its links can be refreshed, but the visible descriptions/dates will be stale unless you supply an updated replacement index.');
+    warnings.push('Supply a revised index matching the new order. Stale automatic links will not be regenerated.');
   }
 
-  return { ok: errors.length === 0, errors, warnings, indexCheck };
+  const prep=getEditPreparation('reorder');
+  applyEditGate('reorder',prep,errors,warnings);
+  return { ok: errors.length === 0, errors, warnings, indexCheck, prep };
 }
 
 function renderReorderWorkspace() {
@@ -6167,10 +6299,11 @@ function renderReorderWorkspace() {
   }
 
   const validation = validateReorderPlan();
+  renderEditPreparation('reorder',validation.prep);
   renderReorderIndexPanel(validation);
   renderReorderTable();
 
-  els.reorderRefreshIndexLinks.disabled = !validation.indexCheck.canRefresh || reorderState.replacementIndexLoading;
+  els.reorderRefreshIndexLinks.disabled = !validation.indexCheck.canRefresh || reorderState.replacementIndexLoading || (!canAutoEditLinks(validation.prep)&&!validateManualActiveLinks('reorder',reorderState.items.length)?.canRefresh);
   els.reorderDownload.disabled = !validation.ok;
 
   if (reorderState.analyzing) return;
@@ -6184,7 +6317,7 @@ function renderReorderWorkspace() {
   }
 
   const changed = isReorderChanged();
-  const refreshWillRun = validation.indexCheck.canRefresh && els.reorderRefreshIndexLinks.checked;
+  const refreshWillRun = validation.indexCheck.canRefresh && !els.reorderRefreshIndexLinks.disabled && els.reorderRefreshIndexLinks.checked;
   const indexPhrase = reorderState.replacementIndexFile
     ? refreshWillRun
       ? ' The replacement index will replace the detected old index pages and its Description links will be created for the reordered content.'
@@ -6245,7 +6378,7 @@ function renderReorderIndexPanel(validation = validateReorderPlan()) {
   els.reorderIndexBody.innerHTML = '';
   rows.forEach((row, index) => {
     const position = row.destinationPosition;
-    const item = reorderState.items[position - 1];
+    const item = validation.prep.manifest?.sections[position - 1];
     const destination = item
       ? `Position ${position} — ${item.description}`
       : `No final content at position ${position}`;
@@ -6255,7 +6388,7 @@ function renderReorderIndexPanel(validation = validateReorderPlan()) {
       <td>${row.pageIndex + 1}</td>
       <td>${escapeHtml(row.description || '')}</td>
       <td>${escapeHtml(row.date || '')}</td>
-      <td class="${item ? 'index-destination' : 'index-destination missing'}">${escapeHtml(destination)}</td>
+      <td class="${item && validation.prep.index?.rowChecks.get(position)==='match' ? 'index-destination' : 'index-destination missing'}">${escapeHtml(destination)}</td>
     `;
     els.reorderIndexBody.append(tr);
   });
@@ -6267,9 +6400,11 @@ function renderReorderTable() {
     return;
   }
 
+  const records=editSource('reorder').records;
   els.reorderBody.innerHTML = '';
   reorderState.items.forEach((item, index) => {
     const position = index + 1;
+    const record=records.find(r=>r.order===item.originalPosition);
     const sourceTab = reorderState.sourceTabs[index];
     const pages = item.sourceSection.pageIndexes;
     const pageRange = pages.length
@@ -6283,7 +6418,7 @@ function renderReorderTable() {
       <td><span class="drag-handle" draggable="true" title="Drag to reorder" aria-label="Drag to reorder">☰</span></td>
       <td><input class="reorder-position-input" type="number" min="1" max="${reorderState.items.length}" value="${position}" title="Type a new final position and press Enter" aria-label="Final position" /></td>
       <td><strong>${escapeHtml(sourceTab?.label || `TAB ${position}`)}</strong><span class="tab-bookmark">binder page ${(sourceTab?.pageIndex ?? 0) + 1}</span></td>
-      <td>${escapeHtml(item.description)}</td>
+      <td>${escapeHtml(record?.description||item.description)}<span class="tab-bookmark">${escapeHtml(record?.date||'')}</span></td>
       <td>Original ${item.originalPosition}<span class="tab-bookmark">${escapeHtml(pageRange)}</span></td>
       <td>
         <div class="order-buttons">
@@ -6348,6 +6483,7 @@ function reorderReorderItem(draggedId, targetId) {
   if (from < 0 || to < 0 || from === to) return;
   const [item] = reorderState.items.splice(from, 1);
   reorderState.items.splice(to, 0, item);
+  reorderState.manualIndexMappings=null;
   renderReorderWorkspace();
 }
 
@@ -6363,6 +6499,7 @@ function moveReorderItemToPosition(itemId, requestedPosition) {
   }
   const [item] = reorderState.items.splice(from, 1);
   reorderState.items.splice(to, 0, item);
+  reorderState.manualIndexMappings=null;
   renderReorderWorkspace();
 }
 
@@ -6370,23 +6507,30 @@ function moveReorderItem(index, delta) {
   const target = index + delta;
   if (target < 0 || target >= reorderState.items.length) return;
   [reorderState.items[index], reorderState.items[target]] = [reorderState.items[target], reorderState.items[index]];
+  reorderState.manualIndexMappings=null;
   renderReorderWorkspace();
 }
 
 function resetReorderOrder() {
   reorderState.items.sort((a, b) => a.originalPosition - b.originalPosition);
+  reorderState.manualIndexMappings=null;
   renderReorderWorkspace();
 }
 
 async function buildReorderedBinder() {
+  if(reorderState.building)return;
   const validation = validateReorderPlan();
   if (!validation.ok) {
     renderReorderWorkspace();
     return;
   }
 
+  reorderState.building=true; els.reorderMode.inert=true;
   els.reorderDownload.disabled = true;
   try {
+    const prep=validation.prep; const manifest=prep.manifest; manifest.state='built';
+    const allowLinks=els.reorderRefreshIndexLinks.checked&&(canAutoEditLinks(prep)||!!validateManualActiveLinks('reorder',reorderState.items.length)?.canRefresh);
+    manifest.validation=editValidation('reorder',prep,!!allowLinks);
     const output = await createOutputPdfDocument();
     const source = await PDFDocument.load(reorderState.bytes.slice(), { updateMetadata: false });
     const bookmarks = [];
@@ -6457,12 +6601,13 @@ async function buildReorderedBinder() {
       contentPageTargets.push(contentPageIndex);
       setReorderStatus(`Adding content from original position ${item.originalPosition} at final position ${position}…`);
       await appendSourcePageIndexes(output, source, item.sourceSection.pageIndexes);
+      recordEditPages(manifest,position,tabPageIndex,contentPageIndex,output.getPageCount());
     }
 
     const indexState = getReorderIndexLinkState();
     const activeIndexRows = getReorderActiveIndexLinks();
     let refreshedLinks = 0;
-    if (indexState.canRefresh && els.reorderRefreshIndexLinks.checked) {
+    if (allowLinks && indexState.canRefresh && els.reorderRefreshIndexLinks.checked) {
       const actionWord = reorderState.replacementIndexFile ? 'Creating' : 'Refreshing';
       setReorderStatus(`${actionWord} ${activeIndexRows.length} index link${activeIndexRows.length === 1 ? '' : 's'}…`);
       activeIndexRows.forEach((row) => {
@@ -6484,7 +6629,7 @@ async function buildReorderedBinder() {
     setReorderStatus('Saving reordered binder…');
     const bytes = await output.save();
     const filename = sanitizePdfFilename(els.reorderOutputName.value || 'Reordered Binder.pdf');
-    downloadBlob(new Blob([bytes], { type: 'application/pdf' }), filename);
+    await downloadEditRevision('reorder',manifest,bytes,filename,output.getPageCount(),reorderState.replacementIndexFile?replacementIndexPageCount:oldIndexPageIndexes.length,refreshedLinks);
 
     const movedCount = reorderState.items.filter((item, index) => item.originalPosition !== index + 1).length;
     let indexPhrase = '';
@@ -6500,8 +6645,8 @@ async function buildReorderedBinder() {
     console.error(error);
     setReorderStatus(`Could not build the reordered binder: ${friendlyError(error)}`, 'error');
   } finally {
-    const currentValidation = validateReorderPlan();
-    els.reorderDownload.disabled = !currentValidation.ok;
+    reorderState.building=false;els.reorderMode.inert=false;
+    restoreEditRender('reorder');
   }
 }
 

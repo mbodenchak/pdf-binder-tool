@@ -438,3 +438,10 @@ td input { width: 100%; min-width: 130px; border: 1px solid #ccd4df; border-radi
 .index-destination.review { color: #8a6218; }
 .index-verdict { display:block; font-size:.72rem; font-weight:700; }
 .build-date-input { width: 120px; max-width:100%; }
+
+/* Compact shared Reorder/Sync preparation controls. */
+.edit-preparation-panel details { margin-top: .45rem; }
+.edit-preparation-panel summary { cursor:pointer; font-weight:600; padding: .25rem 0; }
+.edit-source-description { width:100%; min-width: 14rem; }
+.edit-source-date { width:100%; min-width: 8rem; }
+.edit-preparation-panel .index-table td { vertical-align: middle; }
