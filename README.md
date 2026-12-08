@@ -1,4 +1,31 @@
-# PDF Binder Tool — browser-only MVP v0.20.0
+# PDF Binder Tool — browser-only MVP v0.21.0
+
+## v0.21.0 — Prepare Records
+
+Prepare Records is a new browser-local workspace for organizing loose source PDFs before building a student records binder. It uses the shared manifest engine; the existing six modes remain available.
+
+### Typical workflow
+
+1. Select **Prepare Records** and **Add source PDFs**. Select the renamed records from Explorer. The PDF filenames are retained exactly, including repeated spaces. No PDF bytes are read during preparation; there is no OCR or automatic verification of dates inside the PDFs.
+2. Review the automatically parsed descriptions and display dates. Edit either value directly. The original PDF file is never renamed. `^` and `_` are translated to `:` and `/` in automatically derived descriptions. A malformed prefix keeps the description available for editing and requires a valid display date.
+3. Click **Sort chronologically**. The existing conventions apply: exact dates, month-only immediately before the first day of that month, consecutive school-year spans between December and January, undated last, and IEP/IEP Amendment after other records on the same day (IEP NOM is distinct). Equal priorities retain current order. Optional integer priority (-999 to 999) and sort-date overrides are available. A corrected exact display date automatically changes the sort anchor unless overridden. A corrected month/year or range needs an explicit exact sort date because the existing workbook uses an integer Excel serial date for manual overrides. Use **Reset** on a row to restore filename-derived metadata.
+4. Optionally type a final position or use the up/down controls. The displayed chronological rank stays distinct from the actual final order. Changing metadata does not silently reorder rows: click Sort again when desired.
+5. Click **Copy Description + Date** to copy two columns without headers into the existing Word index. **Copy numbered rows** includes the position as a third column (first column). The browser attempts an HTML table and plain tab-separated clipboard data; if clipboard permissions are blocked, a selectable TSV box appears. Word's paste behavior depends on the selected cells and clipboard support. Export prepIndex and copy its Index Output B:C as a fallback.
+6. Optionally **Export prepIndex draft**. The existing formula-driven v3 workbook format preserves final positions, chronological rank, overrides and persistent document identities. Review rows block copying, export and transfer.
+7. Click **Send to Build Binder**. The source File objects and an authoritative in-memory manifest snapshot transfer together, in the reviewed order. If the Build workspace already has content or a manifest, confirmation is required. Existing positional tab PDFs and index PDF are retained, manual link mappings and mismatch overrides are cleared, and existing reconciliation runs again. Add the tabs and Word-generated index PDF as usual. Prepare Records and Build are separate snapshots: changes in one do not silently update the other. Resend explicitly after changes.
+
+### Optional Excel and filename-only workflows
+
+- Import a saved prepIndex v2/v3 workbook, then attach PDFs by exact filename. The imported order, descriptions, dates, IDs and overrides are restored; unmatched previously prepared records are kept at the end, with confirmation. Duplicate names or case-only conflicts are not silently merged. If an old workbook is incomplete, add the remaining files and sort/review.
+- Paste one quoted Copy as path line or bare PDF filename per line into the optional expandable field. This allows index preparation without the PDFs present. Copy/export works after metadata review; transfer requires attaching all actual PDFs. Source paths are not exported.
+- Metadata is session-local, not persisted to disk or browser storage. Export prepIndex before refreshing or closing the browser.
+- Prep outputs use the shared v3 format, not a new competing workbook format. Prepared record data is independent of prior PDF page ranges: this mode prepares loose files for a new build, not a previously assembled binder.
+
+### Deployment / validation
+
+Use Node 22 (`nvm use`). No dependency declarations changed. Preserve the existing repository's `.git`, `.github`, and `package-lock.json`; the supplied source archive has no lockfile because the locally repaired lockfile was not supplied. Run `npm install --package-lock-only`, `npm ci`, `npm test`, and `npm run build` before pushing.
+
+39 automated tests pass (32 prior tests + 7 new preparation tests). Chromium smoke testing used the actual UI and modules with PDF/XLSX dependency stubs, verifying record validation, sorting, clipboard fallback, transfer and snapshot isolation. Full Vite build, real XLSX processing and Microsoft Word clipboard behavior need local verification.
 
 ## v0.20.0 — Split PDF and volume prepIndex lifecycle
 

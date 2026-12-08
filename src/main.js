@@ -1,4 +1,5 @@
 import './styles.css';
+import {initPrepareWorkspace} from './prepare-workspace.js';
 import {physicalTabNumbers, mapVolumeRows, recoverPartitionRecords, createPartitionManifest, checkVolumeIndex, partitionRecords} from './split-manifest.js';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -335,6 +336,7 @@ els.modeTabs.forEach((tab) => {
   tab.addEventListener('click', () => {
     const mode = tab.dataset.mode;
     els.modeTabs.forEach((item) => item.classList.toggle('active', item === tab));
+    document.querySelector('#prepare-mode').classList.toggle('active', mode === 'prepare');
     els.splitMode.classList.toggle('active', mode === 'split');
     els.buildMode.classList.toggle('active', mode === 'build');
     els.insertMode.classList.toggle('active', mode === 'insert');
@@ -342,6 +344,26 @@ els.modeTabs.forEach((tab) => {
     els.syncMode.classList.toggle('active', mode === 'sync');
     els.volumesMode.classList.toggle('active', mode === 'volumes');
   });
+});
+
+initPrepareWorkspace({
+  readWorkbook: file => readPrepIndexFile(file,{allowPartial:true}),
+  exportWorkbook: manifest => downloadPrepDraft(manifest,'Student Records'),
+  sendToBuild: (records,manifest) => {
+    if(buildState.building || buildState.indexLoading) throw new Error('Build Binder is busy. Finish its current operation before transferring.');
+    if(buildState.entries.length || buildState.prepIndex || buildState.manifest){
+      if(!window.confirm('Replace the current Build Binder content and manifest with the prepared records? Existing tab PDFs and index PDF will be retained and revalidated.'))return false;
+    }
+    buildState.entries=records.map((r,i)=>({id:makeId(),file:r.file,documentId:manifest.sections[i].documentId,description:manifest.sections[i].description,date:manifest.sections[i].date}));
+    buildState.prepIndex={schema:'pdf-binder-tool/prep-index-v3',sections:manifest.sections.map(s=>({...s}))};
+    buildState.prepIndexFileName='Prepare Records (in-memory snapshot)';
+    buildState.manifest=buildState.prepIndex;
+    buildState.matchAssignments=new Map();buildState.manualIndexMappings=null;buildState.indexRevision++;buildState.issueSignature=null;els.allowPrepMismatch.checked=false;
+    els.buildOutputName.value=sanitizePdfFilename(manifest.binderFilename||'Student Records');
+    applyBuildManifestOrder();applyBuildManifestMetadata();applyBuildTabOrder();
+    renderBuildTable();updateBuildStatusSummary();
+    els.modeTabs.find(t=>t.dataset.mode==='build').click();return true;
+  },
 });
 
 els.binderInput.addEventListener('change', async (event) => {
