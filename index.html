@@ -29,7 +29,7 @@
 </div>
           <section class="card prepare-panel">
             <details class="prepare-paste"><summary>Paste filenames or Copy as path output (optional)</summary><textarea id="prepare-paste" rows="4" placeholder="One PDF filename or quoted path per line" aria-label="Paths or filenames"></textarea><button id="prepare-paste-add" type="button">Add filenames</button></details>
-            <div class="panel-heading manifest-heading"><div><h2>Prepared record order</h2><details class="section-help"><summary>Help</summary><p>Edit metadata, sort chronologically, or type a final position. IEPs sort last on the same date; IEP NOM is separate. Changed exact dates automatically update the sort anchor. For corrected month/range dates, enter an explicit sort date.</p></details></div><span id="prepare-summary" class="validation-summary" role="status"></span></div>
+            <div class="panel-heading manifest-heading"><div><h2>Prepared record order</h2><details class="section-help"><summary>Help</summary><p>Edit metadata, sort chronologically, or type a final position. IEPs sort last on the same date; IEP NOM is separate. Changed exact dates automatically update the sort anchor. Year-only filenames (e.g. 2026 Report.pdf) sort before January-only records. For corrected year/month/range dates, enter an explicit sort date.</p></details></div><span id="prepare-summary" class="validation-summary" role="status"></span></div>
             <div class="prepare-order-line"><span id="prepare-order-status"></span><div class="review-filter"><label for="prepare-filter">Show</label><select id="prepare-filter"><option value="all">All records</option><option value="review">Needs review</option><option value="missing">PDF not attached</option></select><span id="prepare-visible-count" aria-live="polite"></span></div><span>Sort date and priority are optional overrides (−999 to 999). Lower priorities first.</span></div>
             <div class="table-wrap prepare-table-wrap"><table class="prepare-table"><thead><tr><th>Pos.</th><th>Source filename</th><th>Description</th><th>Display date</th><th>Sort date override</th><th>Priority</th><th>Chron. rank</th><th>Status</th><th>Actions</th></tr></thead><tbody id="prepare-body"></tbody></table></div>
             <div class="toolbar prepare-output"><label class="output-name-label">Name <input id="prepare-name" value="Student Records" type="text" /></label><button id="prepare-copy" type="button">Copy Description + Date</button><button id="prepare-copy-numbered" type="button">Copy numbered rows</button><button id="prepare-export" type="button">Export prepIndex draft</button><button id="prepare-send" aria-describedby="prepare-summary prepare-note" class="primary" type="button">Send to Build Binder</button></div>
@@ -698,7 +698,7 @@
         </section>
 
       </main>
-      <footer class="app-footer">PDF Binder Tool <span>v0.22.0</span></footer>
+      <footer class="app-footer">PDF Binder Tool <span>v0.22.1</span></footer>
     </div>
 
 

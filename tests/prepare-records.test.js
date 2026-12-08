@@ -54,3 +54,8 @@ test('prepared draft round-trips cached workbook order, manual corrected dates, 
  assert.equal(m.sections[0].filename,r[0].filename);assert.equal(m.sections[0].manualTie,100);assert.equal(m.sections[0].documentId,r[0].documentId);
  const again=preparedManifest(importPreparedRecords(m.sections,r));assert.deepEqual(again.manifest.sections.map(s=>[s.order,s.date,s.manualSort,s.tiePriority,s.documentId]),a.manifest.sections.map(s=>[s.order,s.date,s.manualSort,s.tiePriority,s.documentId]));
 });
+test('year-only preparation, chronological sort, Word clipboard and override review',()=>{
+ const r=records('26.01.01 MDR.pdf','2026 IEE Service Logs.pdf','25-26 Grades.pdf','26.01 Monthly.pdf');
+ const a=preparedManifest(sortPreparedRecords(r));assert.equal(a.ready,true);assert.deepEqual(a.manifest.sections.map(s=>s.date),['2025-2026','2026','01/2026','01/01/2026']);assert.match(preparedClipboard(a.manifest.sections).plain,/IEE Service Logs\t2026/);
+ r[1].date='2025';assert.equal(preparedManifest(r).ready,false);r[1].manualSort='01/01/2025';assert.equal(preparedManifest(r).ready,true);
+});

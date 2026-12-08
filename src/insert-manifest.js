@@ -1,4 +1,4 @@
-import {createBinderManifest, parsePrepFilename} from './manifest-engine.js';
+import {createBinderManifest, parsePrepFilename, isCalendarYear} from './manifest-engine.js';
 
 // The existing PDF's physical position, not the replacement index, identifies a record.
 export function recoverInsertRecord(section, row) {
@@ -7,6 +7,7 @@ export function recoverInsertRecord(section, row) {
   if ((m=date.match(/^(\d{1,2})\/(\d{1,2})\/(20\d{2})$/))) prefix=`${m[3].slice(2)}.${m[1].padStart(2,'0')}.${m[2].padStart(2,'0')}`;
   else if ((m=date.match(/^(\d{1,2})\/(20\d{2})$/))) prefix=`${m[2].slice(2)}.${m[1].padStart(2,'0')}`;
   else if ((m=date.match(/^(20\d{2})\s*[-–]\s*(20\d{2})$/))) prefix=`${m[1].slice(2)}-${m[2].slice(2)}`;
+  else if (isCalendarYear(date)) prefix=date;
   else if (/^undated$/i.test(date)) prefix='[undated]';
   if (parsePrepFilename(`${prefix} Record.pdf`).type==='Review') prefix='';
   return {order:section.originalPosition, filename:`${prefix ? prefix+' ' : ''}[Recovered TAB ${section.originalPosition}].pdf`,

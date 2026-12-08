@@ -38,3 +38,7 @@ test('override signature changes after new index, reordering, metadata edit, or 
  for(const changed of [{revision:2},{entries:[...e].reverse()},{entries:[{...e[0],date:'Undated'},...e.slice(1)]},{manual:[{destinationPosition:2}]}])assert.notEqual(reconciliationSignature({...base,...changed}),sig);
  assert.equal(reconciliationSignature(base),sig);
 });
+test('year-only index date matches itself, not a month, exact date or school-year range',()=>{
+ const e=[entry('2026 IEE Service Logs.pdf')];assert.equal(indexDateKey('2026'),'year:2026');assert.equal(compareContentIndex(e,rows(e)).ok,true);
+ for(const date of ['01/2026','01/01/2026','2025-2026','2025'])assert.equal(compareContentIndex(e,[{...rows(e)[0],date}]).ok,false);
+});

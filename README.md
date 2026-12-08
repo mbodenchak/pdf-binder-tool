@@ -1,4 +1,12 @@
-# PDF Binder Tool — browser-only MVP v0.22.0
+# PDF Binder Tool — browser-only MVP v0.22.1
+
+## v0.22.1 — Calendar-year filenames
+
+- `2026 IEE Service Logs.pdf` produces description `IEE Service Logs` and display date `2026`. Four-digit calendar years 1901–2099 are recognized.
+- Calendar-year-only records sort after the preceding school-year range and before January-only records and exact January dates. This is a sorting convention, not an actual document date.
+- Prepare, Build, Insert, Reorder, Sync, Split and volume validation recognize the year-only date; recovered filenames and exported prepIndex formulas retain it. Corrected partial dates still require an explicit sort-date override.
+- No dependency changes. Preserve the existing package-lock.json when updating; use Node 22.
+
 
 ## v0.22.0 — UI consolidation
 

@@ -1,5 +1,6 @@
 // Compare numbered index rows to the actual current content order, not to a
 // proposed fuzzy assignment. No workbook or browser dependencies are needed.
+import {isCalendarYear} from './manifest-engine.js';
 const text = value => String(value ?? '').trim();
 export function descriptionKey(value) {
   return text(value).normalize('NFKC').toLowerCase()
@@ -10,6 +11,7 @@ export function descriptionKey(value) {
 export function indexDateKey(value) {
   const s = text(value).replace(/[\u2010-\u2015\u2212]/g, '-');
   if (/^\[?undated\]?$/i.test(s)) return 'undated';
+  if (isCalendarYear(s)) return `year:${s}`;
   let m, y, mo, d;
   if ((m=s.match(/^(\d{1,2})\s*\/\s*(\d{1,2})\s*\/\s*(\d{2}|\d{4})$/))) {
     [mo,d,y]=m.slice(1).map(Number); if(y<100)y+=2000;

@@ -6,7 +6,7 @@ import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFArray, PDFDocument, PDFHexString, PDFName } from 'pdf-lib';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
-import { parsePrepFilename, readPrepWorkbook, createBinderManifest, buildPrepWorkbook } from './manifest-engine.js';
+import { parsePrepFilename, readPrepWorkbook, createBinderManifest, buildPrepWorkbook, isCalendarYear } from './manifest-engine.js';
 import { recoverSourceRecords, makeEditManifest, newSourceRecord, checkEditRevision, exactSyncAssignments, syncIdentityIssues } from './edit-manifest.js';
 import { compareContentIndex, reconciliationSignature, indexDateKey } from './build-reconciliation.js';
 import { recoverInsertRecord, compareInsertIndex, createInsertRevision, proposeChronologicalInsert, planInsertOperations } from './insert-manifest.js';
@@ -3023,7 +3023,7 @@ function parseIndexRowNumber(value) {
 
 function looksLikeIndexDate(value) {
   const text = String(value || '').trim();
-  return /^\d{1,2}\/\d{4}$/.test(text)
+  return isCalendarYear(text) || /^\d{1,2}\/\d{4}$/.test(text)
     || /^undated$/i.test(text)
     || /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(text)
     || /^\d{4}\s*[-–]\s*\d{4}$/.test(text)
@@ -3661,23 +3661,27 @@ function getBuildMatchValidation() {
 
 function canonicalBuildMatchDate(value) {
   const text = String(value || '').trim();
+  const canonical=indexDateKey(text);
+  if (canonical) return canonical;
   let match = text.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})$/);
   if (match) {
     let year = Number(match[3]);
     if (year < 100) year += year >= 70 ? 1900 : 2000;
-    return `${year}-${String(Number(match[1])).padStart(2, '0')}-${String(Number(match[2])).padStart(2, '0')}`;
+    return indexDateKey(`${year}-${Number(match[1])}-${Number(match[2])}`);
   }
   match = text.match(/^(\d{4})[.\/-](\d{1,2})[.\/-](\d{1,2})$/);
-  if (match) return `${match[1]}-${String(Number(match[2])).padStart(2, '0')}-${String(Number(match[3])).padStart(2, '0')}`;
+  if (match) return indexDateKey(`${match[1]}-${Number(match[2])}-${Number(match[3])}`);
   match = text.match(/^(\d{2})[.\/-](\d{1,2})[.\/-](\d{1,2})$/);
   if (match) {
     const year = Number(match[1]) + (Number(match[1]) >= 70 ? 1900 : 2000);
-    return `${year}-${String(Number(match[2])).padStart(2, '0')}-${String(Number(match[3])).padStart(2, '0')}`;
+    return indexDateKey(`${year}-${Number(match[2])}-${Number(match[3])}`);
   }
   return '';
 }
 
 function buildMatchFilenameInfo(filename) {
+  const parsed=parsePrepFilename(filename);
+  if(parsed.type!=='Review') return {description:parsed.description,date:canonicalBuildMatchDate(parsed.display)};
   let text = stripExtension(filename).replace(/^\s*\d+\s*[-_]\s*/, '').trim();
   let date = '';
   const datePrefix = text.match(/^(\d{2,4}[.\/-]\d{1,2}[.\/-]\d{1,2})(?:\s+|\s*[-_]\s*)(.+)$/);

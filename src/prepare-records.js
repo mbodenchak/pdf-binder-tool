@@ -11,6 +11,7 @@ export function prepareDate(value){
  const [kind,parts]=k.split(':');const [y,m,d]=parts.split('-').map(Number);
  if(y<1900||y>9999)return null;
  if(kind==='day')return {display:`${pad(m)}/${pad(d)}/${y}`,anchor:serial(y,m,d),kind:'Exact'};
+ if(kind==='year')return {display:String(y),anchor:serial(y,1,1)-.375,kind:'Year'};
  if(kind==='month')return {display:`${pad(m)}/${y}`,anchor:serial(y,m,1)-.25,kind:'Month'};
  if(kind==='range'&&m<=9999)return {display:`${y}-${m}`,anchor:serial(y,12,31)+.5,kind:'Range'};
  return null;

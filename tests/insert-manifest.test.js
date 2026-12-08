@@ -44,3 +44,10 @@ test('same row count does not conceal changed descriptions or dates',()=>{
   const wrong=[{...rows[0],description:'B'},{...rows[1],date:'01/01/2026'}];assert.deepEqual(compareInsertIndex(records,wrong,key,key).map(i=>i.check),['Index description','Index date']);
   assert.equal(compareInsertIndex(records,[rows[0],rows[0]],key,key)[0].check,'Index structure');
 });
+test('year-only source recovery and chronological insertion retain partial dates',()=>{
+ const recovered=recoverInsertRecord({originalPosition:3,documentId:'recovered'},{date:'2026',description:'IEE Service Logs'});
+ assert.equal(recovered.filename,'2026 [Recovered TAB 3].pdf');assert.equal(recovered.date,'2026');
+ const b=base(['25.12.31 Report.pdf','25-26 Grades.pdf','26.01 Monthly.pdf','26.01.01 MDR.pdf']);const ops=[op('2026 IEE Service Logs.pdf','year')];
+ const proposal=proposeChronologicalInsert(b,ops);assert.equal(proposal[0].position,3);
+ ops[0].position=proposal[0].position;assert.deepEqual(filenames(planInsertOperations(b,ops)),['25.12.31 Report.pdf','25-26 Grades.pdf','2026 IEE Service Logs.pdf','26.01 Monthly.pdf','26.01.01 MDR.pdf']);
+});

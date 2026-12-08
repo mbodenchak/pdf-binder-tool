@@ -39,3 +39,12 @@ test('partition workbook caches and source-row formulas preserve volume and phys
  Object.assign(m.sections[0],{originalTabNumber:26,originalPosition:26,volume:2,volumePosition:1,sourceStartPage:53,startPage:3,endPage:4,pageCount:2,filenameProvenance:'Renamed on extraction',originalFilename:'Old.pdf',volumeFilename:'Volume 2.pdf'});
  const w=buildPrepWorkbook(fake,m),r=readPrepWorkbook(fake,w).sections[0];assert.equal(r.originalTabNumber,26);assert.equal(r.volume,2);assert.equal(r.volumePosition,1);assert.equal(r.sourceStartPage,53);assert.equal(r.startPage,3);assert.equal(r.originalFilename,'Old.pdf');assert.equal(r.filenameProvenance,'Renamed on extraction');assert.equal(r.volumeFilename,'Volume 2.pdf');assert.match(w.Sheets['Binder Manifest'].J3.f,/INDEX\(Prep!/);assert.match(w.Sheets['Binder Manifest'].H3.f,/INDEX\(Prep!/);
 });
+test('calendar-year prefix has a distinct chronological slot and survives workbook export',()=>{
+  const names=['26.01.01 IEP (Review).pdf','26.01 Monthly Report.pdf','25-26 Report Cards.pdf','2026 IEE Service Logs.pdf','25.12.31 Parent Email.pdf','26.01.01 MDR.pdf','[undated] Note.pdf'];
+  const m=createBinderManifest(names.map(filename=>({filename})));const yr=m.sections[3];
+  assert.equal(yr.dateType,'Year');assert.equal(yr.description,'IEE Service Logs');assert.equal(yr.date,'2026');assert.equal(yr.status,'OK');
+  assert.deepEqual([...m.sections].sort((a,b)=>a.chronologicalRank-b.chronologicalRank).map(r=>r.filename),[names[4],names[2],names[3],names[1],names[5],names[0],names[6]]);
+  for(const name of ['2e03 Bad.pdf','1900 Report.pdf','2100 Report.pdf','202A Report.pdf'])assert.equal(parsePrepFilename(name).type,'Review');
+  const w=buildPrepWorkbook(fake,m);assert.equal(w.Sheets.Prep.E8.v,'Year');assert.match(w.Sheets.Prep.E8.f,/"Year"/);assert.match(w.Sheets.Prep.M8.f,/-0\.375/);assert.equal(readPrepWorkbook(fake,w).sections[3].date,'2026');
+  w.Sheets['Binder Manifest'].D6.v=2026;w.Sheets.Prep.F8.v=2026;assert.equal(readPrepWorkbook(fake,w).sections[3].date,'2026');
+});
