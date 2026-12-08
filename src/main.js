@@ -1,4 +1,5 @@
 import './styles.css';
+import {physicalTabNumbers, mapVolumeRows, recoverPartitionRecords, createPartitionManifest, checkVolumeIndex, partitionRecords} from './split-manifest.js';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfjsWorker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFArray, PDFDocument, PDFHexString, PDFName } from 'pdf-lib';
@@ -6,7 +7,7 @@ import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { parsePrepFilename, readPrepWorkbook, createBinderManifest, buildPrepWorkbook } from './manifest-engine.js';
 import { recoverSourceRecords, makeEditManifest, newSourceRecord, checkEditRevision, exactSyncAssignments, syncIdentityIssues } from './edit-manifest.js';
-import { compareContentIndex, reconciliationSignature } from './build-reconciliation.js';
+import { compareContentIndex, reconciliationSignature, indexDateKey } from './build-reconciliation.js';
 import { recoverInsertRecord, compareInsertIndex, createInsertRevision, proposeChronologicalInsert, planInsertOperations } from './insert-manifest.js';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
@@ -203,6 +204,7 @@ const els = {
 };
 
 const splitState = {
+  recovery: null, recoveryBusy:false, splitting:false,
   file: null,
   bytes: null,
   pdfjsDoc: null,
@@ -292,6 +294,7 @@ const syncState = {
 };
 
 const volumesState = {
+  prepIndex:null, prepLoading:false, prepError:null, metadataEdits:new Map(), building:false, issueSignature:null,
   file: null,
   bytes: null,
   pageCount: 0,
@@ -343,7 +346,7 @@ els.modeTabs.forEach((tab) => {
 
 els.binderInput.addEventListener('change', async (event) => {
   const [file] = event.target.files;
-  if (!file) return;
+  if (!file || splitState.splitting || splitState.recoveryBusy) return;
   await loadBinder(file);
 });
 
@@ -353,6 +356,11 @@ els.toggleCurrentMarker.addEventListener('click', () => toggleTabMarker(splitSta
 els.splitAfterCurrent.addEventListener('click', () => toggleSplitAfter(splitState.selectedPage));
 els.nextTab.addEventListener('click', goToNextTab);
 els.splitDownload.addEventListener('click', splitAndDownload);
+const partitionEl=id=>document.getElementById(id);
+partitionEl('split-recover-index').addEventListener('click',()=>recoverSplitMetadata());
+partitionEl('split-prep-index').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(f)await recoverSplitMetadata(f);});
+partitionEl('split-clear-prep').addEventListener('click',()=>{if(splitAssociationStale())splitState.sectionMeta.clear();else for(const meta of splitState.sectionMeta.values()){delete meta.documentId;delete meta.identityRange;}splitState.recovery=null;rebuildManifest();setSplitStatus('Original metadata association cleared. Review current descriptions, dates and filenames.');});
+partitionEl('split-export-prep').addEventListener('click',()=>{try{const m=splitPrepManifest('draft');downloadPrepDraft(m,'Split PDF');}catch(e){setSplitStatus(friendlyError(e),'error');}});
 els.preserveTabPdfs.addEventListener('change', rebuildManifest);
 els.importSplitManifest.addEventListener('change', importSplitManifest);
 els.exportManifestJson.addEventListener('click', exportManifestJson);
@@ -589,14 +597,26 @@ els.volumesIndex2.addEventListener('change', async (event) => {
   event.target.value = '';
 });
 els.clearVolumesIndex1.addEventListener('click', () => {
-  volumesState.index1File = null; volumesState.index1Info = null; volumesState.index1Loading = false; renderVolumesWorkspace();
+  volumesState.issueSignature=null; volumesState.index1File = null; volumesState.index1Info = null; volumesState.index1Loading = false; renderVolumesWorkspace();
 });
 els.clearVolumesIndex2.addEventListener('click', () => {
-  volumesState.index2File = null; volumesState.index2Info = null; volumesState.index2Loading = false; renderVolumesWorkspace();
+  volumesState.issueSignature=null; volumesState.index2File = null; volumesState.index2Info = null; volumesState.index2Loading = false; renderVolumesWorkspace();
 });
 els.volumesCreateBookmarks.addEventListener('change', renderVolumesWorkspace);
+els.volume1Name.addEventListener('change',renderVolumesWorkspace);els.volume2Name.addEventListener('change',renderVolumesWorkspace);
 els.volumesPreserveFrontMatter.addEventListener('change', renderVolumesWorkspace);
 els.volumesDownload.addEventListener('click', buildVolumes);
+partitionEl('volumes-prep-index').addEventListener('change',async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f||volumesState.building||volumesState.analyzing||!volumesState.file)return;
+  volumesState.prepLoading=true;volumesState.prepError=null;volumesState.prepIndex=null;volumesState.metadataEdits.clear();renderVolumesWorkspace();
+  try{volumesState.prepIndex=await readPrepIndexFile(f,{allowPartial:true});}catch(e){volumesState.prepError=friendlyError(e);}
+  finally{volumesState.prepLoading=false;renderVolumesWorkspace();}
+});
+partitionEl('volumes-clear-prep').addEventListener('click',()=>{volumesState.prepIndex=null;volumesState.prepError=null;volumesState.metadataEdits.clear();renderVolumesWorkspace();});
+partitionEl('volumes-allow-mismatch').addEventListener('change',renderVolumesWorkspace);
+partitionEl('volumes-export-prep').addEventListener('click',async()=>{
+  try{const prep=volumePreparation();if(prep.recovery.hard.length||volumesState.prepError)throw new Error('Resolve original workbook matching first.');const zip=new JSZip();prep.manifests.forEach((m,i)=>zip.file(`Volume ${i+1} - prepIndex draft.xlsx`,prepWorkbookBytes(m)));zip.file('Master - prepIndex draft.xlsx',prepWorkbookBytes(prep.master));downloadBlob(await zip.generateAsync({type:'blob'}),'Volume prepIndex drafts.zip');setVolumesStatus('Drafts exported. Use each volume workbook to update its Word index.','success');}catch(e){setVolumesStatus(friendlyError(e),'error');}
+});
 
 
 
@@ -1633,6 +1653,7 @@ async function loadBinder(file) {
 
 function resetSplitState() {
   splitState.renderToken += 1;
+  splitState.recovery=null; splitState.recoveryBusy=false;
   splitState.file = null;
   splitState.bytes = null;
   splitState.pdfjsDoc = null;
@@ -1654,6 +1675,7 @@ function resetSplitState() {
   els.manifestValidationSummary.textContent = 'No sections yet.';
   els.manifestValidationSummary.className = 'validation-summary';
   hideCurrentSectionEditor();
+  renderSplitPrepStatus([]);
 }
 
 function setSplitControls(enabled) {
@@ -1744,7 +1766,7 @@ async function renderPreview(pageIndex) {
 }
 
 function toggleTabMarker(pageIndex) {
-  if (!splitState.pdfjsDoc) return;
+  if (!splitState.pdfjsDoc||splitState.splitting||splitState.recoveryBusy) return;
 
   if (splitState.tabMarkers.has(pageIndex)) {
     splitState.tabMarkers.delete(pageIndex);
@@ -1759,7 +1781,7 @@ function toggleTabMarker(pageIndex) {
 }
 
 function toggleSplitAfter(pageIndex) {
-  if (!splitState.pdfjsDoc) return;
+  if (!splitState.pdfjsDoc||splitState.splitting||splitState.recoveryBusy) return;
 
   if (splitState.splitAfter.has(pageIndex)) {
     splitState.splitAfter.delete(pageIndex);
@@ -1918,9 +1940,10 @@ function canonicalizePositionalTabs(tabs) {
 
 async function detectTabPages() {
   const doc = splitState.pdfjsDoc;
-  if (!doc) return;
+  if (!doc||splitState.splitting||splitState.recoveryBusy) return;
 
   let found = 0;
+  const candidates=[];
   els.detectTabs.disabled = true;
 
   try {
@@ -1929,14 +1952,12 @@ async function detectTabPages() {
       const page = await doc.getPage(index + 1);
       const content = await page.getTextContent();
       const candidate = extractLikelyTabDividerCandidate(content);
-      if (candidate) {
-        splitState.detectedLabels.set(index, candidate.label);
-        if (!splitState.tabMarkers.has(index)) {
-          splitState.tabMarkers.add(index);
-          splitState.splitAfter.delete(index);
-          found += 1;
-        }
-      }
+      if (candidate) candidates.push({pageIndex:index,...candidate});
+    }
+    for(const candidate of dedupePhysicalTabCandidates(candidates)){
+      const index=candidate.pageIndex;
+      splitState.detectedLabels.set(index,candidate.label);
+      if(!splitState.tabMarkers.has(index)){splitState.tabMarkers.add(index);splitState.splitAfter.delete(index);found++;}
     }
 
     rebuildManifest();
@@ -1957,7 +1978,8 @@ async function detectTabPages() {
 }
 
 function resetDivisions() {
-  if (!splitState.pdfjsDoc) return;
+  if (!splitState.pdfjsDoc||splitState.splitting||splitState.recoveryBusy) return;
+  splitState.recovery=null;
   splitState.tabMarkers = new Set();
   splitState.splitAfter = new Set();
   splitState.sectionMeta = new Map();
@@ -2124,7 +2146,8 @@ function renderManifestTable() {
   const hasSections = sections.length > 0;
   const hasBlockingErrors = validation.errorCount > 0;
 
-  els.splitDownload.disabled = !hasSections || hasBlockingErrors;
+  els.splitDownload.disabled = !hasSections || hasBlockingErrors || splitState.splitting || splitState.recoveryBusy || splitAssociationStale();
+  renderSplitPrepStatus(sections);
   els.exportManifestJson.disabled = !hasSections;
   els.exportManifestCsv.disabled = !hasSections;
   els.exportManifestXlsx.disabled = !hasSections;
@@ -2187,7 +2210,8 @@ function refreshManifestValidationRows() {
   const sections = getSections();
   const validation = validateSections(sections);
   updateManifestValidationSummary(validation, sections.length);
-  els.splitDownload.disabled = !sections.length || validation.errorCount > 0;
+  els.splitDownload.disabled = !sections.length || validation.errorCount > 0 || splitState.splitting || splitState.recoveryBusy || splitAssociationStale();
+  renderSplitPrepStatus(sections);
 
   sections.forEach((section) => {
     const row = [...els.manifestBody.querySelectorAll('tr')].find((candidate) => candidate.dataset.sectionKey === section.key);
@@ -2227,6 +2251,13 @@ function updateManifestValidationSummary(validation, sectionCount) {
   els.manifestValidationSummary.className = 'validation-summary success';
 }
 
+function splitFilename(section){
+  const name=String(section.filename||'');
+  // Safe original filenames need no normalization; exact matching depends on this.
+  const stem=name.replace(/\.pdf$/i,'');
+  if(/\.pdf$/i.test(name)&&name.length<=255&&!/[<>:"/\\|?*\x00-\x1f]/.test(name)&&!/[. ]$/.test(stem)&&!WINDOWS_RESERVED_BASENAMES.test(stem.split('.')[0])&&stem.trim())return name;
+  return sanitizePdfFilename(name);
+}
 function validateSections(sections) {
   const byKey = new Map(sections.map((section) => [section.key, { errors: [], warnings: [] }]));
   const filenameGroups = new Map();
@@ -2239,11 +2270,12 @@ function validateSections(sections) {
 
     if (!rawFilename) issues.errors.push('Output filename is blank.');
     if (!description) issues.warnings.push('Description is blank.');
+    if(!indexDateKey(section.date) && parsePrepFilename(splitFilename(section)).type==='Review')issues.warnings.push('Date metadata requires review in prepIndex.');
     if (!label) issues.warnings.push('Label is blank.');
     if (section.pageCount > 150) issues.warnings.push(`Large section: ${section.pageCount} pages.`);
 
     if (rawFilename) {
-      const sanitized = sanitizePdfFilename(rawFilename);
+      const sanitized = splitFilename(section);
       if (sanitized !== rawFilename) issues.warnings.push(`Filename will be saved as “${sanitized}”.`);
       const normalized = sanitized.toLocaleLowerCase();
       if (!filenameGroups.has(normalized)) filenameGroups.set(normalized, []);
@@ -2364,9 +2396,66 @@ function renderFilenameTemplateRaw(template, context) {
   return rendered;
 }
 
+function splitSignature(sections=getSections()){return JSON.stringify(sections.map(s=>[s.key,s.startPage,s.endPage]));}
+function splitAssociationStale(){return !!splitState.recovery&&splitState.recovery.signature!==splitSignature();}
+function splitPartitionStructure(){
+  const sections=getSections();
+  if(!sections.length||sections.some(s=>s.boundary.type!=='tab')||sections.length!==splitState.tabMarkers.size||splitState.splitAfter.size)throw new Error('Recover original binder metadata only after marking all original tab dividers, with no extra normal cuts.');
+  const tabs=physicalTabNumbers(sections.map(s=>({detectedNumber:Number(String(splitState.detectedLabels.get(s.tabIndex)||s.label).match(/^TAB\s+(\d+)$/i)?.[1])})));
+  return sections.map((s,i)=>({...s,originalPosition:i+1,originalTabNumber:tabs.numbers[i],documentId:makeId()}));
+}
+async function recoverSplitMetadata(file){
+  if(!splitState.pdfjsDoc||splitState.recoveryBusy||splitState.splitting)return;
+  const doc=splitState.pdfjsDoc;
+  splitState.recoveryBusy=true;renderManifestTable();
+  try{
+    const sections=splitPartitionStructure(), signature=splitSignature();
+    const rows=[];
+    for(let i=0;i<sections[0].tabIndex;i++)rows.push(...await detectIndexRowsOnPage(await doc.getPage(i+1),i));
+    const imported=file?await readPrepIndexFile(file,{allowPartial:true}):null;
+    if(doc!==splitState.pdfjsDoc||signature!==splitSignature())throw new Error('Divisions changed during recovery. Retry with the final divisions.');
+    const recovered=recoverPartitionRecords(sections,rows,imported?.sections||null);
+    if(recovered.hard.length)throw new Error(recovered.hard.join(' '));
+    if(!imported&&!rows.length)throw new Error('No numbered index rows detected. Enter metadata manually or import a prepIndex.');
+    if(recovered.issues.length&&!window.confirm(recovered.issues.map(i=>i.actual).join('\n')+'\n\nApply recovered metadata for review?'))return;
+    recovered.records.forEach((r,i)=>{
+      const meta=getOrCreateSectionMeta(sections[i].key);
+      Object.assign(meta,{label:`TAB ${r.originalTabNumber}`,description:r.description,date:r.date==='REVIEW'?'':r.date,filename:r.filename,filenameLocked:true});
+    });
+    splitState.recovery={signature,records:recovered.records,imported:imported?.sections||[],issues:recovered.issues,source:file?.name||'Original PDF index'};
+    setSplitStatus(`Recovered ${recovered.records.length} records (${recovered.matched} from prepIndex). Review filenames, descriptions and dates before splitting.`,'success');
+  }catch(e){setSplitStatus(`Could not recover metadata: ${friendlyError(e)}`,'error');}
+  finally{splitState.recoveryBusy=false;rebuildManifest();}
+}
+function splitPrepManifest(state){
+  if(splitAssociationStale())throw new Error('Divisions changed. Reapply or clear the original metadata association.');
+  const sections=getSections(), recovery=splitState.recovery;
+  if(!sections.length||validateSections(sections).errorCount)throw new Error('Fix blocking filename/division issues first.');
+  const entries=sections.map((s,i)=>{
+    const old=recovery?.records[i],meta=getOrCreateSectionMeta(s.key);
+    const range=`${s.startPage}:${s.endPage}`;
+    if(meta.identityRange!==range){meta.identityRange=range;meta.documentId=old?.documentId||makeId();}
+    const filename=splitFilename(s);
+    const originalKnown=old&&!old.recovered&&!String(old.filenameProvenance||'').startsWith('Reconstructed');
+    return {...old,filename,documentId:old?.documentId||meta.documentId,description:s.description,date:s.date||'REVIEW',originalPosition:old?.originalPosition||s.order,originalTabNumber:s.tabIndex==null?undefined:old?.originalTabNumber||Number(String(s.label).match(/^TAB\s+(\d+)$/i)?.[1])||undefined,originalFilename:originalKnown?(old.originalFilename||old.filename):undefined,filenameProvenance:originalKnown?(filename===(old.originalFilename||old.filename)?'Source filename':'Renamed on extraction'):'Reconstructed — original unknown',tabFilename:s.tabIndex!=null&&els.preserveTabPdfs.checked?sanitizePdfFilename(s.label):'',sourceStartPage:s.startPage,sourceEndPage:s.endPage,sourceTabPage:s.tabPage, startPage:1,endPage:s.pageCount,pageCount:s.pageCount};
+  });
+  const m=createPartitionManifest(entries,recovery?.records||[],{state,operation:'Split PDF',source:recovery?.source||splitState.file?.name,binderFilename:splitState.file?.name,validation:{issues:[...(recovery?.issues||[])],indexPresent:false}});
+  // Extracted files are separate PDFs: page ranges are local to each file.
+  m.sections.forEach(r=>{if(/^REVIEW/i.test(r.status)||!indexDateKey(r.date))m.validation.issues.push({check:'Metadata review',position:r.order,expected:'Recognized date',actual:`${r.status} — ${r.date||'(missing)'}`});});
+  return m;
+}
+function renderSplitPrepStatus(sections){
+  const busy=splitState.recoveryBusy||splitState.splitting, stale=splitAssociationStale();
+  partitionEl('split-recover-index').disabled=busy||!sections.some(s=>s.tabIndex!=null);
+  partitionEl('split-prep-index').disabled=busy||!sections.some(s=>s.tabIndex!=null);
+  partitionEl('split-clear-prep').disabled=busy||!splitState.recovery;
+  partitionEl('split-export-prep').disabled=busy||stale||!sections.length;
+  partitionEl('split-prep-summary').textContent=stale?'Divisions changed — reapply or clear original metadata before exporting.':splitState.recovery?`${splitState.recovery.source}: ${splitState.recovery.records.length} recovered records. Review metadata.`:'No original prepIndex associated. Extracted filenames will be recorded; unknown source names are marked reconstructed.';
+}
+function downloadPrepDraft(m,label){downloadBlob(new Blob([prepWorkbookBytes(m)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),`${stripExtension(m.binderFilename||label)} - prepIndex draft.xlsx`);}
 async function splitAndDownload() {
   const sections = getSections();
-  if (!splitState.bytes || !sections.length) return;
+  if (!splitState.bytes || !sections.length || splitState.splitting || splitState.recoveryBusy || splitAssociationStale()) return;
 
   const validation = validateSections(sections);
   if (validation.errorCount) {
@@ -2374,8 +2463,10 @@ async function splitAndDownload() {
     return;
   }
 
-  els.splitDownload.disabled = true;
+  splitState.splitting=true; els.splitDownload.disabled = true;
+  const unlock=lockPartitionControls(els.splitMode);
   try {
+    const prep=splitPrepManifest('built'), manifest=makeManifestObject(), tabAssets=els.preserveTabPdfs.checked?getTabAssets():[];
     setSplitStatus('Preparing source PDF…');
     const source = await PDFDocument.load(splitState.bytes.slice(), { updateMetadata: false });
     const zip = new JSZip();
@@ -2390,10 +2481,9 @@ async function splitAndDownload() {
       const pages = await output.copyPages(source, section.pageIndexes);
       pages.forEach((page) => output.addPage(page));
       const bytes = await output.save();
-      documentsFolder.file(sanitizePdfFilename(section.filename), bytes);
+      documentsFolder.file(splitFilename(section), bytes);
     }
 
-    const tabAssets = tabsFolder ? getTabAssets() : [];
     if (tabsFolder) {
       for (let i = 0; i < tabAssets.length; i += 1) {
         const tab = tabAssets[i];
@@ -2406,22 +2496,24 @@ async function splitAndDownload() {
       }
     }
 
-    const manifest = makeManifestObject();
     zip.file('binder-manifest.json', JSON.stringify(manifest, null, 2));
     zip.file('binder-manifest.csv', manifestToCsv(manifest.sections));
     zip.file('binder-manifest.xlsx', makeManifestWorkbookBytes(manifest));
+    zip.file('prepIndex.xlsx',prepWorkbookBytes(prep));
+    zip.file('revision-manifest.json',JSON.stringify(prep,null,2));
+    zip.file('change-log.csv',auditCsv(prep.changes));
 
     setSplitStatus('Packaging ZIP…');
     const blob = await zip.generateAsync({ type: 'blob' });
     const base = stripExtension(splitState.file.name);
     downloadBlob(blob, `${base} - Split PDF.zip`);
     const tabNote = tabAssets.length ? ` and ${tabAssets.length} separate tab PDF${tabAssets.length === 1 ? '' : 's'}` : '';
-    setSplitStatus(`Created ${sections.length} content PDF${sections.length === 1 ? '' : 's'}${tabNote}, plus JSON, CSV, and Excel manifests.`, 'success');
+    setSplitStatus(`Created ${sections.length} content PDF${sections.length === 1 ? '' : 's'}${tabNote}, plus prepIndex, JSON, CSV, and Excel manifests.`, 'success');
   } catch (error) {
     console.error(error);
     setSplitStatus(`Could not split the PDF: ${friendlyError(error)}`, 'error');
   } finally {
-    renderManifestTable();
+    unlock();splitState.splitting=false;renderManifestTable();
   }
 }
 
@@ -2458,7 +2550,7 @@ function makeManifestObject() {
       label: section.label,
       description: section.description,
       date: section.date,
-      filename: sanitizePdfFilename(section.filename),
+      filename: splitFilename(section),
       filenameMode: section.filenameLocked ? 'manual' : 'template',
       tabFilename: section.tabPage == null ? null : tabFilenameByPage.get(section.tabPage) ?? null,
     })),
@@ -6666,7 +6758,9 @@ async function loadVolumesBinder(file) {
     return;
   }
 
+  if(volumesState.building||volumesState.analyzing||volumesState.prepLoading||volumesState.index1Loading||volumesState.index2Loading)return;
   Object.assign(volumesState, {
+    prepIndex:null,prepError:null,metadataEdits:new Map(),issueSignature:null,
     file,
     bytes: null,
     pageCount: 0,
@@ -6705,7 +6799,9 @@ async function loadVolumesBinder(file) {
 
     const tabs = dedupePhysicalTabCandidates(tabCandidates);
     if (tabs.length < 2) throw new Error('At least two TAB divider pages are required to split a binder into two volumes.');
-    volumesState.sourceTabs = canonicalizePositionalTabs(tabs);
+    const physical=physicalTabNumbers(tabs);
+    volumesState.sourceTabs = canonicalizePositionalTabs(tabs).map((t,i)=>({...t,originalTabNumber:physical.numbers[i],label:`TAB ${physical.numbers[i]}`}));
+    volumesState.physicalReliable=physical.reliable;
     volumesState.frontMatterPageIndexes = Array.from({ length: tabs[0].pageIndex }, (_, index) => index);
     volumesState.sourceSections = tabs.map((tab, index) => {
       const nextTab = tabs[index + 1];
@@ -6714,7 +6810,8 @@ async function loadVolumesBinder(file) {
       return {
         originalPosition: index + 1,
         tabPageIndex: tab.pageIndex,
-        tabLabel: tab.label,
+        tabLabel: volumesState.sourceTabs[index].label,
+        originalTabNumber:physical.numbers[index], documentId:makeId(),
         pageIndexes: endPageIndex >= startPageIndex
           ? Array.from({ length: endPageIndex - startPageIndex + 1 }, (_, offset) => startPageIndex + offset)
           : [],
@@ -6748,9 +6845,11 @@ async function loadVolumeIndex(volumeNumber, file) {
     setVolumesStatus(`Volume ${volumeNumber} index must be a PDF file.`, 'error');
     return;
   }
+  if(volumesState.building||volumesState.analyzing||volumesState.index1Loading||volumesState.index2Loading||volumesState.sourceTabs.length<2)return;
   const fileKey = volumeNumber === 1 ? 'index1File' : 'index2File';
   const infoKey = volumeNumber === 1 ? 'index1Info' : 'index2Info';
   const loadingKey = volumeNumber === 1 ? 'index1Loading' : 'index2Loading';
+  volumesState.issueSignature=null;
   volumesState[fileKey] = file;
   volumesState[infoKey] = null;
   volumesState[loadingKey] = true;
@@ -6793,35 +6892,58 @@ function getVolumeRange(volumeNumber) {
   return volumeNumber === 1 ? { start: 1, end: split } : { start: split + 1, end: total };
 }
 
-function getVolumeIndexMapping(volumeNumber) {
+function lockPartitionControls(panel){const controls=[...panel.querySelectorAll('input,button,select,textarea')];const prior=controls.map(x=>x.disabled);controls.forEach(x=>x.disabled=true);return ()=>controls.forEach((x,i)=>x.disabled=prior[i]);}
+function volumeRecovery(){
+  const r=recoverPartitionRecords(volumesState.sourceSections,volumesState.indexRows,volumesState.prepIndex?.sections||null);
+  r.records=r.records.map((record,i)=>({...record,...volumesState.metadataEdits.get(i+1),originalTabNumber:volumesState.sourceTabs[i].originalTabNumber,sourceTabPage:volumesState.sourceTabs[i].pageIndex+1,sourceStartPage:volumesState.sourceSections[i].pageIndexes.length?volumesState.sourceSections[i].pageIndexes[0]+1:undefined,sourceEndPage:volumesState.sourceSections[i].pageIndexes.length?volumesState.sourceSections[i].pageIndexes.at(-1)+1:undefined}));
+  return r;
+}
+function volumeRecords(){return partitionRecords(volumeRecovery().records,volumesState.splitAfter);}
+function getVolumeIndexMapping(volumeNumber,records=null) {
   const info = volumeNumber === 1 ? volumesState.index1Info : volumesState.index2Info;
   const file = volumeNumber === 1 ? volumesState.index1File : volumesState.index2File;
-  if (!file) return { ok: true, mode: 'none', links: [], reason: '' };
-  if (!info || info.error) return { ok: false, mode: 'error', links: [], reason: info?.error || 'Index analysis is incomplete.' };
-  const { start, end } = getVolumeRange(volumeNumber);
-  const count = Math.max(0, end - start + 1);
-  const rows = info.rows || [];
-  const counts = new Map();
-  rows.forEach((row) => counts.set(row.number, (counts.get(row.number) || 0) + 1));
-  if ([...counts.values()].some((value) => value !== 1)) return { ok: false, mode: 'duplicate', links: [], reason: 'Duplicate index row numbers were detected.' };
-  if (rows.length !== count) return { ok: false, mode: 'count', links: [], reason: `${rows.length} numbered row${rows.length === 1 ? '' : 's'} were detected for ${count} tabs in Volume ${volumeNumber}.` };
-
-  const originals = Array.from({ length: count }, (_, i) => start + i);
-  const locals = Array.from({ length: count }, (_, i) => i + 1);
-  const numbers = rows.map((row) => row.number).sort((a, b) => a - b);
-  const same = (a, b) => a.length === b.length && a.every((value, index) => value === b[index]);
-  let mode = '';
-  if (same(numbers, originals)) mode = 'original';
-  else if (same(numbers, locals)) mode = 'local';
-  else return { ok: false, mode: 'sequence', links: [], reason: `Rows must be numbered either ${start}–${end} or 1–${count}.` };
-
-  const links = rows.map((row) => ({
-    ...row,
-    originalPosition: mode === 'original' ? row.number : start + row.number - 1,
-  }));
-  return { ok: true, mode, links, reason: '' };
+  if (!file) return {ok:true,mode:'none',links:[],issues:[],reason:''};
+  if (!info || info.error) return {ok:false,mode:'error',links:[],issues:[],reason:info?.error||'Index analysis is incomplete.'};
+  if(volumesState.sourceTabs.length<2)return {ok:false,mode:'error',links:[],issues:[],reason:'Open the source binder first.'};
+  const subset=(records||volumeRecords()).filter(r=>r.volume===volumeNumber);
+  const mapping=checkVolumeIndex(subset,info.rows||[],subset.map(r=>r.originalTabNumber));
+  return {...mapping,links:mapping.links.map(r=>({...r,originalPosition:subset[r.number-1].originalPosition}))};
 }
-
+function volumePreparation(){
+  const recovery=volumeRecovery(),records=partitionRecords(recovery.records,volumesState.splitAfter);
+  const names=[els.volume1Name.value,els.volume2Name.value].map((v,i)=>sanitizePdfFilename(v||`Binder - Volume ${i+1}.pdf`));
+  records.forEach(r=>r.volumeFilename=names[r.volume-1]);
+  const base={operation:'Split into Volumes',source:volumesState.prepIndex?.sourceFile||volumesState.file.name,state:'draft'};
+  const master=createPartitionManifest(records,recovery.records,{...base,binderFilename:volumesState.file.name,validation:{issues:[...recovery.issues]}});
+  const maps=[1,2].map(n=>{const map=getVolumeIndexMapping(n,master.sections);if(map.mode!=='none'&&map.ok&&(!volumesState.physicalReliable||recovery.issues.some(i=>i.check==='Original index unverified'||i.check==='Original metadata incomplete'))){return {...map,ok:false,links:[],reason:'Original tab structure or source metadata is unverified. Automatic links are withheld.'};}return map;});
+  const manifests=[1,2].map(n=>{
+    const selected=records.filter(r=>r.volume===n), map=maps[n-1], present=!!volumesState[`index${n}File`];
+    const m=createPartitionManifest(selected,recovery.records,{...base,binderFilename:names[n-1],validation:{indexPresent:present,indexChecked:present,indexMatches:present?map.ok:null,issues:[...recovery.issues,...map.issues]}});
+    // Volume export is a partition, not a deletion of the other volume's records.
+    m.changes=m.changes.filter(c=>c.operation!=='Removed');
+    return m;
+  });
+  const issues=[...recovery.issues,...(!volumesState.physicalReliable?[{check:'Physical tab numbering review',expected:'Consecutive printed tabs',actual:'Detected labels are not a reliable sequence. Check physical tabs; positional labels are used as fallback.'}]:[]),...master.sections.filter(r=>/^REVIEW/i.test(r.status)||!indexDateKeyForPartition(r.date)).map(r=>({check:'Source metadata review',position:r.order,expected:'Resolved metadata',actual:`${r.status} — ${r.date}`})),...maps.flatMap((m,i)=>m.ok?[]:[{check:`Volume ${i+1} index`,position:'',expected:'Matching description/date and numbering',actual:m.reason}])];
+  Object.assign(master.validation,{issues,indexPresent:!!(volumesState.index1File||volumesState.index2File),indexChecked:!!(volumesState.index1File||volumesState.index2File),indexMatches:maps.every(m=>m.ok),volumeIndexChecks:maps.map((m,i)=>({volume:i+1,present:m.mode!=='none',matches:m.mode==='none'?null:m.ok,reason:m.reason}))});
+  master.changes.push(...master.sections.map(r=>({at:master.createdAt,operation:`Assigned to Volume ${r.volume}`,filename:r.filename,documentId:r.documentId,previousPosition:r.originalPosition,newPosition:r.volumePosition})));
+  manifests.forEach(m=>m.changes.push(...m.sections.map(r=>({at:m.createdAt,operation:`Assigned to Volume ${r.volume}`,filename:r.filename,documentId:r.documentId,previousPosition:r.originalPosition,newPosition:r.volumePosition}))));
+  manifests.forEach(m=>{m.validation.issues=issues;});
+  return {master,manifests,maps,names,recovery,records,issues};
+}
+function indexDateKeyForPartition(date){return indexDateKey(date);}
+function renderVolumePreparation(prep){
+  const busy=volumesState.building||volumesState.prepLoading||volumesState.analyzing;
+  partitionEl('volumes-prep-index').disabled=busy||!volumesState.sourceSections.length;
+  partitionEl('volumes-clear-prep').disabled=busy||!(volumesState.prepIndex||volumesState.prepError);
+  partitionEl('volumes-export-prep').disabled=busy||!prep||!!volumesState.prepError||!!prep?.recovery.hard.length;
+  const hard=[...(volumesState.prepError?[volumesState.prepError]:[]),...(prep?.recovery.hard||[])];
+  const issues=prep?.issues||[];
+  const sig=JSON.stringify([volumesState.splitAfter,volumesState.index1File?.name,volumesState.index2File?.name,prep?.records.map(r=>[r.documentId,r.description,r.date]),volumesState.index1Info?.rows,volumesState.index2Info?.rows,hard,issues]);
+  if(volumesState.issueSignature!==sig){partitionEl('volumes-allow-mismatch').checked=false;volumesState.issueSignature=sig;}
+  partitionEl('volumes-allow-mismatch').disabled=busy||!!hard.length||!issues.length;
+  partitionEl('volumes-prep-summary').textContent=busy?'Processing…':!prep?'Open a binder first.':`${volumesState.prepIndex?.sourceFile||'Original index recovery'} — ${prep.recovery.matched} matched, ${prep.recovery.recovered} reconstructed; ${hard.length+issues.length} review issue(s).`;
+  partitionEl('volumes-prep-issues').textContent=[...hard,...issues.map(i=>`${i.check}${i.position?` (position ${i.position})`:''}: ${i.actual}`)].join('\n');
+}
 function validateVolumesPlan() {
   const errors = [];
   const warnings = [];
@@ -6832,11 +6954,17 @@ function validateVolumesPlan() {
   if (volumesState.file && !volumesState.analyzing && total < 2) errors.push('At least two positional tabs are required.');
   if (total >= 2 && (volumesState.splitAfter < 1 || volumesState.splitAfter >= total)) errors.push(`Choose a split point between TAB 1 and TAB ${total - 1}.`);
   if (volumesState.index1Loading || volumesState.index2Loading) errors.push('Index analysis is still running.');
-  [1, 2].forEach((volumeNumber) => {
-    const mapping = getVolumeIndexMapping(volumeNumber);
-    if (!mapping.ok) errors.push(`Volume ${volumeNumber} index: ${mapping.reason}`);
-  });
-  const mismatches = volumesState.sourceTabs.filter((tab) => tab.detectedNumber != null && tab.detectedNumber !== tab.position);
+  if(volumesState.prepLoading)errors.push('prepIndex is loading.');
+  if(volumesState.prepError)errors.push(volumesState.prepError);
+  if(volumesState.sourceSections.some(s=>!s.pageIndexes.length))errors.push('A tab has no content pages; correct the source binder.');
+  if(total>=2&&volumesState.splitAfter>=1&&volumesState.splitAfter<total){
+    const prep=volumePreparation();
+    errors.push(...prep.recovery.hard);
+    if(prep.issues.length&&!partitionEl('volumes-allow-mismatch').checked)errors.push('Resolve or explicitly review the preparation issues.');
+    if(prep.names[0].toLowerCase()===prep.names[1].toLowerCase())errors.push('Volume filenames must be different.');
+    for(const n of [1,2])if(volumesState[`index${n}File`]&&(!volumesState[`index${n}Info`]||volumesState[`index${n}Info`]?.error))errors.push(`Volume ${n} index could not be read.`);
+  }
+  const mismatches = volumesState.sourceTabs.filter((tab) => tab.detectedNumber != null && tab.detectedNumber !== tab.originalTabNumber);
   if (mismatches.length) warnings.push(`${mismatches.length} printed TAB label${mismatches.length === 1 ? '' : 's'} do not match positional order; physical tabs will still be preserved exactly.`);
   if (!volumesState.index1File || !volumesState.index2File) warnings.push('A volume without a supplied index will begin with its TAB pages (plus preserved non-index front matter in Volume 1, if enabled).');
   return { ok: errors.length === 0, errors, warnings };
@@ -6844,21 +6972,23 @@ function validateVolumesPlan() {
 
 function renderVolumesWorkspace() {
   const total = volumesState.sourceTabs.length;
+  const prep=total>=2&&volumesState.splitAfter>=1&&volumesState.splitAfter<total?volumePreparation():null;
+  renderVolumePreparation(prep);
   els.volumesSplitAfter.disabled = volumesState.analyzing || total < 2;
   if (total >= 2) {
     els.volumesSplitAfter.min = '1';
     els.volumesSplitAfter.max = String(total - 1);
     els.volumesSplitAfter.value = String(volumesState.splitAfter);
   }
-  els.clearVolumesIndex1.disabled = !volumesState.index1File;
-  els.clearVolumesIndex2.disabled = !volumesState.index2File;
+  els.clearVolumesIndex1.disabled = volumesState.index1Loading || !volumesState.index1File;
+  els.clearVolumesIndex2.disabled = volumesState.index2Loading || !volumesState.index2File;
 
   if (!volumesState.file) {
     els.volumesAnalysisSummary.textContent = 'No binder loaded.';
     els.volumesStructureNote.textContent = 'Load a binder to detect its tab positions.';
     els.volume1Range.textContent = '—';
     els.volume2Range.textContent = '—';
-    els.volumesBody.innerHTML = '<tr><td colspan="5" class="empty-cell">Open a binder to inspect its structure.</td></tr>';
+    els.volumesBody.innerHTML = '<tr><td colspan="7" class="empty-cell">Open a binder to inspect its structure.</td></tr>';
     els.volumesDownload.disabled = true;
     return;
   }
@@ -6874,8 +7004,8 @@ function renderVolumesWorkspace() {
   if (total >= 2) {
     const v1 = getVolumeRange(1);
     const v2 = getVolumeRange(2);
-    els.volume1Range.textContent = `TAB ${v1.start} through TAB ${v1.end} (${v1.end - v1.start + 1} positions)`;
-    els.volume2Range.textContent = `TAB ${v2.start} through TAB ${v2.end} (${v2.end - v2.start + 1} positions)`;
+    els.volume1Range.textContent = `TAB ${volumesState.sourceTabs[v1.start-1].originalTabNumber} through TAB ${volumesState.sourceTabs[v1.end-1].originalTabNumber} (${v1.end - v1.start + 1} positions)`;
+    els.volume2Range.textContent = `TAB ${volumesState.sourceTabs[v2.start-1].originalTabNumber} through TAB ${volumesState.sourceTabs[v2.end-1].originalTabNumber} (${v2.end - v2.start + 1} positions)`;
     const oldIndexPages = getOldVolumeIndexPageIndexes();
     const preserved = els.volumesPreserveFrontMatter.checked
       ? Math.max(0, volumesState.frontMatterPageIndexes.length - oldIndexPages.length)
@@ -6890,7 +7020,7 @@ function renderVolumesWorkspace() {
     element.className = 'volume-index-status';
     if (!file) { element.textContent = 'No replacement index supplied.'; return; }
     if (loading) { element.textContent = `Analyzing ${file.name}…`; return; }
-    const mapping = getVolumeIndexMapping(volumeNumber);
+    const mapping = prep?.maps[volumeNumber-1]||getVolumeIndexMapping(volumeNumber);
     if (!mapping.ok) { element.textContent = `⚠ ${mapping.reason}`; element.classList.add('warn'); return; }
     const modeText = mapping.mode === 'original' ? 'original tab numbering' : 'volume-local numbering';
     element.textContent = `✓ ${file.name}: ${mapping.links.length} entries matched using ${modeText}.`;
@@ -6904,15 +7034,17 @@ function renderVolumesWorkspace() {
     const position = index + 1;
     const row = document.createElement('tr');
     if (position === volumesState.splitAfter + 1) row.classList.add('volume-row-split');
-    const description = (volumesState.indexRows || []).find((item) => item.number === position)?.description || `Existing ${section.tabLabel} content`;
+    const record=prep?.records[index];
+    const description=record?.description||`Existing ${section.tabLabel} content`;
     const first = section.pageIndexes.length ? section.pageIndexes[0] + 1 : '—';
     const last = section.pageIndexes.length ? section.pageIndexes.at(-1) + 1 : '—';
-    row.innerHTML = `<td>${position}</td><td>${escapeHtml(volumesState.sourceTabs[index]?.label || `TAB ${position}`)}</td><td>${escapeHtml(description)}</td><td>${first === last ? first : `${first}–${last}`}</td><td>Volume ${position <= volumesState.splitAfter ? 1 : 2}</td>`;
+    row.innerHTML = `<td>${position}</td><td>${escapeHtml(volumesState.sourceTabs[index]?.label || `TAB ${position}`)}</td><td><input data-field="description" value="${escapeAttr(description)}" /></td><td><input data-field="date" value="${escapeAttr(record?.date||'')}" /></td><td>${escapeHtml(record?.filename||'')} ${record?.recovered?'(reconstructed)':''}</td><td>${first === last ? first : `${first}–${last}`}</td><td>Volume ${position <= volumesState.splitAfter ? 1 : 2}</td>`;
+    row.querySelectorAll('input').forEach(input=>input.addEventListener('change',()=>{volumesState.metadataEdits.set(position,{...volumesState.metadataEdits.get(position),[input.dataset.field]:input.value,...(input.dataset.field==='date'&&/^day:/.test(indexDateKey(input.value))?{manualSort:input.value}:{})});renderVolumesWorkspace();}));
     els.volumesBody.append(row);
   });
 
   const validation = validateVolumesPlan();
-  els.volumesDownload.disabled = !validation.ok;
+  els.volumesDownload.disabled = volumesState.building||!validation.ok;
   if (!volumesState.analyzing && !volumesState.error) {
     if (validation.errors.length) setVolumesStatus(validation.errors[0], 'error');
     else if (validation.warnings.length) setVolumesStatus(validation.warnings[0], 'warning');
@@ -6920,11 +7052,10 @@ function renderVolumesWorkspace() {
   }
 }
 
-async function buildSingleVolume(source, volumeNumber) {
+async function buildSingleVolume(source, volumeNumber, manifest, indexMapping) {
   const output = await createOutputPdfDocument();
   const { start, end } = getVolumeRange(volumeNumber);
   const indexFile = volumeNumber === 1 ? volumesState.index1File : volumesState.index2File;
-  const indexMapping = getVolumeIndexMapping(volumeNumber);
   const bookmarks = [];
   const contentTargets = new Map();
   let indexStart = null;
@@ -6943,7 +7074,7 @@ async function buildSingleVolume(source, volumeNumber) {
         }
         continue;
       }
-      await appendSourcePageIndexes(output, source, [pageIndex]);
+      await appendSourcePageIndexes(output, source, [pageIndex], {removeLinks:true});
     }
     if (indexFile && !insertedIndex) {
       indexStart = output.getPageCount();
@@ -6964,10 +7095,11 @@ async function buildSingleVolume(source, volumeNumber) {
     const section = volumesState.sourceSections[idx];
     const tabOutputIndex = output.getPageCount();
     await appendSourcePageIndexes(output, source, [tab.pageIndex]);
-    if (els.volumesCreateBookmarks.checked) bookmarks.push({ title: `TAB ${position}`, pageIndex: tabOutputIndex });
+    if (els.volumesCreateBookmarks.checked) bookmarks.push({ title: tab.label, pageIndex: tabOutputIndex });
     const contentOutputIndex = output.getPageCount();
     contentTargets.set(position, contentOutputIndex);
     await appendSourcePageIndexes(output, source, section.pageIndexes);
+    recordEditPages(manifest,position-start+1,tabOutputIndex,contentOutputIndex,output.getPageCount());
   }
 
   let linked = 0;
@@ -6982,20 +7114,26 @@ async function buildSingleVolume(source, volumeNumber) {
   }
   if (bookmarks.length) addTopLevelBookmarks(output, bookmarks);
   const bytes = await output.save();
+  Object.assign(manifest,{state:'built',pageCount:output.getPageCount(),indexPageCount,indexLinksCreated:linked});
   return { bytes, linked, indexPageCount, start, end };
 }
 
 async function buildVolumes() {
+  if(volumesState.building)return;
   const validation = validateVolumesPlan();
   if (!validation.ok) { renderVolumesWorkspace(); return; }
-  els.volumesDownload.disabled = true;
+  const prep=volumePreparation();
+  volumesState.building=true;els.volumesDownload.disabled = true;
+  const unlock=lockPartitionControls(els.volumesMode);
   try {
+    const override=partitionEl('volumes-allow-mismatch').checked;
+    prep.manifests.forEach((m,i)=>{m.validation.override=override;m.validation.automaticLinksSuppressed=!!volumesState[`index${i+1}File`]&&!prep.maps[i].ok;});
     setVolumesStatus('Loading source binder for volume assembly…');
     const source = await PDFDocument.load(volumesState.bytes.slice(), { updateMetadata: false });
     setVolumesStatus('Building Volume 1…');
-    const vol1 = await buildSingleVolume(source, 1);
+    const vol1 = await buildSingleVolume(source, 1,prep.manifests[0],prep.maps[0]);
     setVolumesStatus('Building Volume 2…');
-    const vol2 = await buildSingleVolume(source, 2);
+    const vol2 = await buildSingleVolume(source, 2,prep.manifests[1],prep.maps[1]);
 
     const name1 = sanitizePdfFilename(els.volume1Name.value || 'Binder - Volume 1.pdf');
     const name2 = sanitizePdfFilename(els.volume2Name.value || 'Binder - Volume 2.pdf');
@@ -7003,15 +7141,19 @@ async function buildVolumes() {
     const zip = new JSZip();
     zip.file(name1, vol1.bytes);
     zip.file(name2, vol2.bytes);
+    prep.manifests.forEach((m,i)=>{const stem=`Volume ${i+1}`;zip.file(`${stem} - prepIndex.xlsx`,prepWorkbookBytes(m));zip.file(`${stem} - binder-manifest.json`,JSON.stringify(m,null,2));zip.file(`${stem} - change-log.csv`,auditCsv(m.changes));});
+    prep.master.state='built';prep.master.validation.override=override;prep.master.validation.automaticLinksSuppressed=prep.manifests.some(m=>m.validation.automaticLinksSuppressed);
+    prep.master.sections.forEach(r=>{const actual=prep.manifests[r.volume-1].sections[r.volumePosition-1];Object.assign(r,{startPage:actual.startPage,endPage:actual.endPage,pageCount:actual.pageCount,tabPage:actual.tabPage,volumeFilename:prep.names[r.volume-1]});});
+    zip.file('Master - prepIndex.xlsx',prepWorkbookBytes(prep.master));zip.file('master-manifest.json',JSON.stringify(prep.master,null,2));zip.file('change-log.csv',auditCsv(prep.master.changes));
     const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
     const base = sanitizePdfFilename(stripExtension(volumesState.file.name) || 'Binder').replace(/\.pdf$/i, '');
     downloadBlob(blob, `${base} - Volumes.zip`);
-    setVolumesStatus(`Built ${name1} (TAB ${vol1.start}–${vol1.end}${vol1.linked ? `, ${vol1.linked} index links` : ''}) and ${name2} (TAB ${vol2.start}–${vol2.end}${vol2.linked ? `, ${vol2.linked} index links` : ''}).`, 'success');
+    setVolumesStatus(`Built ${name1} (TAB ${volumesState.sourceTabs[vol1.start-1].originalTabNumber}–${volumesState.sourceTabs[vol1.end-1].originalTabNumber}${vol1.linked ? `, ${vol1.linked} index links` : ''}) and ${name2} (TAB ${volumesState.sourceTabs[vol2.start-1].originalTabNumber}–${volumesState.sourceTabs[vol2.end-1].originalTabNumber}${vol2.linked ? `, ${vol2.linked} index links` : ''}).`, 'success');
   } catch (error) {
     console.error(error);
     setVolumesStatus(`Could not build volumes: ${friendlyError(error)}`, 'error');
   } finally {
-    els.volumesDownload.disabled = !validateVolumesPlan().ok;
+    unlock();volumesState.building=false;els.volumesDownload.disabled = !validateVolumesPlan().ok;
   }
 }
 

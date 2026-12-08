@@ -1,4 +1,33 @@
-# PDF Binder Tool — browser-only MVP v0.19.0
+# PDF Binder Tool — browser-only MVP v0.20.0
+
+## v0.20.0 — Split PDF and volume prepIndex lifecycle
+
+All six workspaces now offer prepIndex output, with original metadata recovery when an original binder and/or workbook is available. PDF and workbook processing stays local. The compact header and version footer are unchanged.
+
+### Split PDF
+
+1. Open a source PDF and mark its divisions (Detect tab pages, or manual markers). Automatic detection now deduplicates repeated numeric tab candidates as the other editing modes do. Verify physical boundaries before importing original metadata.
+2. For a tabbed binder with one content section per tab and no additional normal cuts, choose **Recover original index** or **Import original prepIndex**. The latter checks the original index when possible; partial workbooks match uniquely by description/date. Confirm recovered/unverified metadata when prompted. An inconsistent imported workbook is rejected without applying its metadata. Ordinary splitting and manual cuts still work without recovery.
+3. Review/edit filenames, descriptions and dates. Safe original filenames are preserved exactly (including repeated spaces); unsafe names are sanitized. Changing divisions after recovery blocks output until metadata is reapplied or its association is cleared. Clearing a stale association also clears section metadata to avoid assigning it to different page ranges.
+4. Export a draft or split. The ZIP still includes `documents/`, optional `tabs/`, and the legacy JSON/CSV/Excel manifests. It additionally includes `prepIndex.xlsx`, `revision-manifest.json` and `change-log.csv`. prepIndex filenames refer to the actual extracted files. Original source filenames are tracked where known; otherwise provenance identifies reconstruction. Unknown/malformed dates are flagged for review, not guessed. A manually chosen output filename without a date prefix may require a manual sort override, particularly for month-only, school-year or undated records. The JSON distinguishes source-binder page ranges from page ranges within each separate extracted file.
+
+### Split into Volumes
+
+1. Open a completed binder; optionally import its **original** prepIndex v2/v3. A complete workbook is checked against original index metadata. Missing records can be recovered from unique original index rows; ambiguous workbook matches are blocking errors until corrected or cleared. Edit source descriptions and dates in the detected structure table. Source filenames that cannot be recovered are placeholders.
+2. Choose the split point using the source binder's local position. The app preserves consecutive printed TAB numbers, including an offset such as 26–49, when the detected numbers agree. If OCR does not establish a reliable sequence, the tool warns and falls back to positional labels. The physical pages themselves are not renumbered.
+3. **Export prepIndex drafts** downloads the two separate volume workbooks and master workbook before assembly, even if replacement indexes have not been supplied. Each volume's `Index Output` starts at 1, while `Binder Manifest` includes original physical tab numbers, source positions, volume membership, and source page references. Use Word to create either local or original-numbered indexes. The master workbook is for tracking both volumes, not for importing as the source workbook of a single volume.
+4. Supply either/both volume indexes. The tool checks both numbering and normalized descriptions/dates against the proposed volume contents, independently of prepIndex. Review issues before building. An explicit review override is available; unresolved index mismatches or unverified original source metadata suppress automatic index links. Invalid source/workbook matching and unreadable replacement indexes remain blocking. An override resets when relevant inputs change. Detected original index pages are omitted; non-index front matter may be retained in Volume 1 (old link annotations on these pages are removed to avoid stale navigation).
+5. Build & download volumes: ZIP contains both PDFs, per-volume prepIndex workbooks, JSON manifests and change logs, plus the master prepIndex, master manifest and master CSV. The built workbook tracks actual page ranges within the corresponding output volume, while source ranges remain separate. The per-volume workbook can be reimported by its own local positions; the original printed numbering convention is preserved in this splitter, not guaranteed by older editing modes that use local positional numbering.
+
+### Node / deployment
+
+The archive adds `.nvmrc` (22) and a `package.json` engines requirement (Node 22.12+ within the 22.x series). No dependency declarations changed. **Overlay the archive without deleting your existing package-lock.json, .git, or .github.** The locally repaired lockfile and your deployment workflow are not in the source archive. If copying hidden files manually, include `.nvmrc`. Ensure GitHub Actions uses Node 22 as well. From the repository, run `nvm use`, `npm install --package-lock-only`, `npm ci`, `npm test`, `npm run build`. Commit the updated lockfile with the source. Avoid deletion-based directory sync.
+
+### Testing and limitations
+
+32 automated tests pass (dependency-free); Chromium smoke test verified split metadata association invalidation, exact safe filenames, volume draft availability, mismatch blocking, override/reset and suppressed automatic links with simulated parsed records. New workbook column caches and formulas were tested via the SheetJS-shaped test adapter; no live Excel recalculation or real PDF/Excel assembly was performed. The npm dependency cache is unavailable, and the original repaired lockfile is not present, so a full production build remains a local verification step. As with prior versions, metadata reconciliation is not a proof of document identity or a cryptographic audit.
+
+---
 
 ## v0.19.0 — Reorder, Sync and incomplete prepIndex recovery
 

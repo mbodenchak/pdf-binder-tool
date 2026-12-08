@@ -34,3 +34,8 @@ test('reject stale final order and duplicate filenames',()=>{
 test('formula parentheses balanced and no missing cache values',()=>{
   const w=buildPrepWorkbook(fake,createBinderManifest([{filename:'26.01.01 A.pdf'}]));for(const sheet of Object.values(w.Sheets))for(const cell of Object.values(sheet)){if(!cell?.f)continue;let level=0,quoted=false;for(const c of cell.f){if(c==='"')quoted=!quoted;if(!quoted){if(c==='(')level++;if(c===')')level--;assert.ok(level>=0,cell.f);}}assert.equal(level,0,cell.f);assert.notEqual(cell.v,undefined);}
 });
+test('partition workbook caches and source-row formulas preserve volume and physical tab metadata',()=>{
+ const m=createBinderManifest([{filename:'26.01.01 A.pdf',documentId:'a',tabFilename:'TAB 26.pdf'},{filename:'26.01.02 B.pdf',documentId:'b',tabFilename:'TAB 27.pdf'}]);
+ Object.assign(m.sections[0],{originalTabNumber:26,originalPosition:26,volume:2,volumePosition:1,sourceStartPage:53,startPage:3,endPage:4,pageCount:2,filenameProvenance:'Renamed on extraction',originalFilename:'Old.pdf',volumeFilename:'Volume 2.pdf'});
+ const w=buildPrepWorkbook(fake,m),r=readPrepWorkbook(fake,w).sections[0];assert.equal(r.originalTabNumber,26);assert.equal(r.volume,2);assert.equal(r.volumePosition,1);assert.equal(r.sourceStartPage,53);assert.equal(r.startPage,3);assert.equal(r.originalFilename,'Old.pdf');assert.equal(r.filenameProvenance,'Renamed on extraction');assert.equal(r.volumeFilename,'Volume 2.pdf');assert.match(w.Sheets['Binder Manifest'].J3.f,/INDEX\(Prep!/);assert.match(w.Sheets['Binder Manifest'].H3.f,/INDEX\(Prep!/);
+});

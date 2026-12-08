@@ -62,6 +62,7 @@ export function readPrepWorkbook(XLSX,workbook,{allowPartial=false}={}) {
     order:Number(r.order), filename:text(r.filename), description:text(r.description),
     date:typeof r.date==='number'?dateText(r.date):text(r.date), status:text(r.status),
     documentId:text(get(r,['Document ID'])), tabFilename:text(get(r,['Tab Filename'])),
+    originalTabNumber:get(r,['Original Tab']),originalPosition:get(r,['Original Position']),volume:get(r,['Volume']),volumePosition:get(r,['Volume Position']),sourceStartPage:get(r,['Source Start Page']),sourceEndPage:get(r,['Source End Page']),sourceTabPage:get(r,['Source Tab Page']),startPage:get(r,['Output Start Page']),endPage:get(r,['Output End Page']),tabPage:get(r,['Output Tab Page']),pageCount:get(r,['Page Count']),originalFilename:get(r,['Original Filename']),volumeFilename:get(r,['Volume Filename']),filenameProvenance:get(r,['Filename provenance']),
   })).sort((a,b)=>a.order-b.order);
   if(!sections.length) throw new Error('Binder Manifest is empty. Recalculate and save in Excel.');
   const names=new Set(), ids=new Set();
@@ -127,6 +128,7 @@ export function createBinderManifest(entries,previous=[],options={}) {
     let status=counts.get(e.filename.toLowerCase())>1?'REVIEW: DUPLICATE FILENAME':!description?'REVIEW: DESCRIPTION':p.type==='Review'&&override==null?'REVIEW: DATE PREFIX':nonblank(manualSort)&&override==null?'REVIEW: SORT DATE':!Number.isInteger(tie)||Math.abs(tie)>999?'REVIEW: TIE PRIORITY':p.type==='Review'?'OVERRIDE DATE':'OK';
     let documentId=old.documentId||e.documentId||id(); if(seen.has(documentId)) documentId=id(); seen.add(documentId);
     return {order:i+1,filename:e.filename,description,date:effectiveDate,status,documentId,tabFilename:e.tabFilename||'',
+      filenameProvenance:e.filenameProvenance||old.filenameProvenance||undefined,originalFilename:e.originalFilename||old.originalFilename||undefined,
       manualDescription,manualDisplay,manualSort:override??manualSort,manualTie, dateType:p.type,prefix:p.prefix,autoDisplay:p.display,autoAnchor:p.anchor,
       sortAnchor:override??p.anchor,documentType:docType(description),tiePriority:Number.isFinite(tie)?tie:0};
   });
@@ -156,10 +158,14 @@ export function buildPrepWorkbook(XLSX,manifest) {
     ['Order mode','Final','Change B3 to Chronological to sort by dates. Final mode requires positions 1–N exactly once.'],
     ['Raw Path / Filename','Filename','Description','Document Type','Date Type','Display Date','Manual Display Override','Manual Sort Date','Manual Tie Priority','Status','Date Prefix','Auto Display','Auto Sort Anchor','Effective Sort Anchor','Auto Tie Priority','Effective Tie Priority','Sort Key (date anchor)','Chronological Rank','Original Row','Final Position','Document ID','Manual Description','Effective Order','Clean Path','Filename Stem'],
   ]);
+  const partitionFields=[["Original Tab", "originalTabNumber"], ["Original Position", "originalPosition"], ["Volume", "volume"], ["Volume Position", "volumePosition"], ["Source Start Page", "sourceStartPage"], ["Source End Page", "sourceEndPage"], ["Source Tab Page", "sourceTabPage"], ["Output Start Page", "startPage"], ["Output End Page", "endPage"], ["Output Tab Page", "tabPage"], ["Page Count", "pageCount"], ["Original Filename", "originalFilename"], ["Volume Filename", "volumeFilename"], ["Filename provenance", "filenameProvenance"]];
+  const hasPartition=records.some(r=>partitionFields.some(([,k])=>nonblank(r[k])));
+  const colName=n=>{let s='';for(;n>=0;n=Math.floor(n/26)-1)s=String.fromCharCode(65+n%26)+s;return s;};
   const put=(sheet,addr,v,f,z)=>{if(!f&&!nonblank(v))return;sheet[addr]={t:typeof v==='number'?'n':'s',v:v??'',...(f?{f}:{}),...(z?{z}:{})};};
   const formula=(col,row)=>v2Formulas[col].replace(/\$504/g,`$${last}`).replace(/(?<!\$)([A-Z]+)5\b/g,`$1${row}`);
   for(let i=0;i<capacity;i++) {
     const r=i+5,a=records[i],val=(col,v,f,z)=>put(prep,`${col}${r}`,a?v:'',f,z);
+    if(a&&hasPartition){partitionFields.forEach(([,k],j)=>put(prep,`${colName(25+j)}${r}`,a[k]??''));put(prep,`${colName(25+partitionFields.length)}${r}`,a.tabFilename);}
     if(a) for(const [col,v,z] of [['A',a.filename],['G',a.manualDisplay,'@'],['H',a.manualSort,'mm/dd/yyyy'],['I',a.manualTie],['T',a.order],['U',a.documentId],['V',a.manualDescription]]) put(prep,`${col}${r}`,v,null,z);
     val('X',a?.filename,`IF(A${r}="","",SUBSTITUTE(SUBSTITUTE(A${r},CHAR(34),""),"/",CHAR(92)))`);
     val('B',a?.filename,`IF(X${r}="","",IFERROR(MID(X${r},FIND(CHAR(1),SUBSTITUTE(X${r},CHAR(92),CHAR(1),LEN(X${r})-LEN(SUBSTITUTE(X${r},CHAR(92),""))))+1,LEN(X${r})),X${r}))`);
@@ -186,8 +192,10 @@ export function buildPrepWorkbook(XLSX,manifest) {
     for(const [cond,msg] of checks.reverse())status=`IF(${cond},"${msg}",${status})`;
     val('J',a?.status,`IF(B${r}="","",${status})`);
   }
-  prep['!ref']=`A1:Y${last}`;
+  if(hasPartition){partitionFields.forEach(([h],j)=>put(prep,`${colName(25+j)}4`,h));put(prep,`${colName(25+partitionFields.length)}4`,'Source Tab Filename');}
+  prep['!ref']=`A1:${hasPartition?colName(25+partitionFields.length):'Y'}${last}`;
   prep['!cols']=[{wch:48},{wch:48},{wch:55},{wch:14},{wch:14},{wch:15},{wch:24},{wch:18},{wch:18},{wch:30},...Array.from({length:7},()=>({wch:17,hidden:true})),{wch:18},{wch:12,hidden:true},{wch:16},{wch:39},{wch:48},{wch:18,hidden:true},{wch:20,hidden:true},{wch:20,hidden:true}];
+  if(hasPartition)prep['!cols'].push(...partitionFields.map(()=>({wch:22,hidden:true})),{wch:22,hidden:true});
   prep['!autofilter']={ref:`A4:W${last}`}; XLSX.utils.book_append_sheet(wb,prep,'Prep');
   const idx=XLSX.utils.aoa_to_sheet([['Word-ready Index Output'],['Copy B:C to Word. Resolve REVIEW rows; invalid final positions are omitted until fixed.'],['No.','Description','Date','Filename','Status','Source Row','Document ID','Chronological Rank']]);
   const man=XLSX.utils.aoa_to_sheet([['Binder Manifest — Exact Filename Order'],['Order','Filename','Description','Date','Status','Document ID','Chronological Rank','Tab Filename','Filename provenance']]);
@@ -197,11 +205,18 @@ export function buildPrepWorkbook(XLSX,manifest) {
     for(const [col,src,v] of [['B','C',a?.description],['C','F',a?.date],['D','B',a?.filename],['E','J',a?.status],['G','U',a?.documentId],['H','R',a?.chronologicalRank]])put(idx,`${col}${r}`,v??'',`IF(A${r}="","",IF(INDEX(Prep!$${src}$5:$${src}$${last},${match})="","",INDEX(Prep!$${src}$5:$${src}$${last},${match})))`);
     put(idx,`F${r}`,a?i+5:'',`IF(A${r}="","",${match}+4)`);
     for(const [col,src,v] of [['A','A',a?.order],['B','D',a?.filename],['C','B',a?.description],['D','C',a?.date],['E','E',a?.status],['F','G',a?.documentId],['G','H',a?.chronologicalRank]])put(man,`${col}${m}`,v??'',`IF('Index Output'!A${r}="","",'Index Output'!${src}${r})`);
-    if(a)put(man,`H${m}`,a.tabFilename);
-    put(man,`I${m}`,a?(/\[Recovered TAB \d+\]\.pdf$/i.test(a.filename)?'Reconstructed — original unknown':'Source filename'):'',`IF(B${m}="","",IF(ISNUMBER(SEARCH("[Recovered TAB ",B${m})),"Reconstructed — original unknown","Source filename"))`);
+    if(hasPartition){const tabcol=colName(25+partitionFields.length),lookup=`INDEX(Prep!$${tabcol}$5:$${tabcol}$${last},${match})`;put(man,`H${m}`,a?.tabFilename??'',`IF(A${m}="","",IF(${lookup}="","",${lookup}))`);}else if(a)put(man,`H${m}`,a.tabFilename);
+    if(hasPartition)partitionFields.slice(0,-1).forEach(([,k],j)=>{const src=colName(25+j),col=colName(9+j);put(man,`${col}${m}`,a?.[k]??'',`IF(A${m}="","",IF(INDEX(Prep!$${src}$5:$${src}$${last},${match})="","",INDEX(Prep!$${src}$5:$${src}$${last},${match})))`);});
+    const provenanceFallback=`IF(ISNUMBER(SEARCH("[Recovered TAB ",B${m})),"Reconstructed — original unknown","Source filename")`;
+    const provenanceSrc=colName(25+partitionFields.length-1);
+    const provenanceLookup=`INDEX(Prep!$${provenanceSrc}$5:$${provenanceSrc}$${last},${match})`;
+    put(man,`I${m}`,a?(a.filenameProvenance||(/\[Recovered TAB \d+\]\.pdf$/i.test(a.filename)?'Reconstructed — original unknown':'Source filename')):'',`IF(B${m}="","",${hasPartition?`IF(${provenanceLookup}="",${provenanceFallback},${provenanceLookup})`:provenanceFallback})`);
   }
-  idx['!ref']=`A1:K${capacity+3}`;man['!ref']=`A1:I${capacity+2}`;
+  idx['!ref']=`A1:K${capacity+3}`;
+  if(hasPartition)partitionFields.slice(0,-1).forEach(([h],j)=>put(man,`${colName(9+j)}2`,h));
+  man['!ref']=`A1:${hasPartition?colName(9+partitionFields.length-2):'I'}${capacity+2}`;
   idx['!cols']=[{wch:8},{wch:60},{wch:16},{wch:50},{wch:30},{wch:12},{wch:39},{wch:18},{wch:4},{wch:15},{wch:16}];man['!cols']=[{wch:8},{wch:50},{wch:60},{wch:16},{wch:30},{wch:39},{wch:18},{wch:30},{wch:36}];
+  if(hasPartition)man['!cols'].push(...partitionFields.slice(0,-1).map(([h])=>({wch:h.includes('Filename')?48:18})));
   put(idx,'J1','Records');put(idx,'K1','Needs Review');put(idx,'J2',n,`SUMPRODUCT(--(Prep!$A$5:$A$${last}<>""))`);put(idx,'K2',records.filter(a=>/^REVIEW/.test(a.status)).length,`COUNTIF(Prep!$J$5:$J$${last},"REVIEW*")`);
   XLSX.utils.book_append_sheet(wb,idx,'Index Output');XLSX.utils.book_append_sheet(wb,man,'Binder Manifest');
   const rules=XLSX.utils.aoa_to_sheet([['prepIndex v3 — Rules'],['Input','Behavior'],['A','Paste paths or filenames; exports use filenames only.'],['B3','Final = explicit positions (T). Chronological = rank (R).'],['G:I','Manual display date, real Excel sort date, integer priority -999 to 999.'],['T:V','Final position, persistent document ID, manual description.'],['Dates','yy.mm.dd; yy.mm before day 1; yy-yy between Dec and Jan; [undated] last.'],['IEP rule','IEP / IEP Amendment after other same-day records; IEP NOM separate.'],['Index Output','Copy B:C into Word. Resolve REVIEW statuses first.'],['Reimport','Recalculate and save in Excel after edits. Duplicate names or missing positions are rejected.'],['Capacity',capacity],['Revision state',manifest.state],['Source workbook',manifest.source],['Binder filename',manifest.binderFilename],['Mismatch override',manifest.validation.override?'Yes':'No'],['Audit','Change Log records this operation against imported manifest; not tamper-proof.']]);

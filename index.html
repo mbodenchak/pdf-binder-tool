@@ -102,12 +102,17 @@
                   <input id="import-split-manifest" type="file" accept="application/json,.json,.xlsx,.xls" hidden />
                 </label>
                 <button id="paste-index-names" disabled>Paste/import index</button>
+                <label class="compact-file-button">Import original prepIndex<input id="split-prep-index" type="file" accept=".xlsx,.xls" hidden disabled /></label>
+                <button id="split-recover-index" disabled>Recover original index</button>
+                <button id="split-clear-prep" disabled>Clear association</button>
+                <button id="split-export-prep" disabled>Export prepIndex draft</button>
                 <button id="export-manifest-json" disabled>JSON</button>
                 <button id="export-manifest-csv" disabled>CSV</button>
                 <button id="export-manifest-xlsx" disabled>Excel</button>
               </div>
             </div>
 
+            <div id="split-prep-summary" class="partition-summary">No original prepIndex associated.</div>
             <div class="manifest-editor-toolbar">
               <label class="template-label">
                 Filename template
@@ -612,7 +617,7 @@
               Open completed binder
               <input id="volumes-binder" type="file" accept="application/pdf,.pdf" hidden />
             </label>
-            <label>Split after TAB
+            <label>Split after local position
               <input id="volumes-split-after" type="number" min="1" step="1" value="1" disabled />
             </label>
             <label class="file-button">
@@ -633,6 +638,9 @@
               <input id="volumes-preserve-front-matter" type="checkbox" checked />
               Keep non-index front matter in Volume 1
             </label>
+            <label class="file-button">Import original prepIndex<input id="volumes-prep-index" type="file" accept=".xlsx,.xls" hidden disabled /></label>
+            <button id="volumes-clear-prep" disabled>Clear prepIndex</button>
+            <button id="volumes-export-prep" disabled>Export prepIndex drafts</button>
             <button id="volumes-download" class="primary" disabled>Build & download volumes</button>
             <span id="volumes-status" class="status">Open a completed tabbed binder to begin.</span>
           </div>
@@ -646,6 +654,9 @@
               <span id="volumes-analysis-summary" class="index-detection-summary">No binder loaded.</span>
             </div>
             <div id="volumes-structure-note" class="insert-structure-note">Load a binder to detect its tab positions.</div>
+            <div class="partition-summary" id="volumes-prep-summary">Open a binder first.</div>
+            <div id="volumes-prep-issues" class="partition-issues"></div>
+            <label class="inline-check"><input id="volumes-allow-mismatch" type="checkbox" disabled /> Allow build despite reviewed metadata/index issues (unverified index links omitted)</label>
             <div class="volume-grid">
               <div class="volume-card">
                 <h3>Volume 1</h3>
@@ -668,15 +679,15 @@
             </div>
             <div class="table-wrap">
               <table class="reorder-table">
-                <thead><tr><th>Position</th><th>Tab</th><th>Description</th><th>Source pages</th><th>Volume</th></tr></thead>
-                <tbody id="volumes-body"><tr><td colspan="5" class="empty-cell">Open a binder to inspect its structure.</td></tr></tbody>
+                <thead><tr><th>Position</th><th>Tab</th><th>Description</th><th>Date</th><th>Filename</th><th>Source pages</th><th>Volume</th></tr></thead>
+                <tbody id="volumes-body"><tr><td colspan="7" class="empty-cell">Open a binder to inspect its structure.</td></tr></tbody>
               </table>
             </div>
           </section>
         </section>
 
       </main>
-      <footer class="app-footer">PDF Binder Tool <span>v0.19.0</span></footer>
+      <footer class="app-footer">PDF Binder Tool <span>v0.20.0</span></footer>
     </div>
 
 
