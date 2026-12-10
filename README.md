@@ -1,4 +1,11 @@
-# PDF Binder Tool — browser-only MVP v0.22.1
+# PDF Binder Tool — browser-only MVP v0.22.2
+
+## v0.22.2 — Filename template date prefixes
+
+- Split PDF's `{date}` token converts display dates into prepIndex filename prefixes: `01/10/2023` → `23.01.10`, `01/2026` → `26.01`, `2025-2026` → `25-26`, `2026` → `2026`, and `Undated` → `[undated]`.
+- Date metadata remains unchanged. Both automatic filenames and the bulk-paste preview use the same formatter. Manually locked filenames remain unchanged until Apply template to all is clicked.
+- Blank dates remain blank. Unsupported or malformed dates are retained for existing sanitization and flagged for review when used in an automatic template; no date is invented. Exact/month/range prefixes use the existing 2000–2099 two-digit year convention (a consecutive range may end in 2100). Earlier exact dates are not shortened because the parser would misinterpret the century.
+- No dependency changes. Preserve the existing package-lock.json and use Node 22. All 47 Node tests and JavaScript syntax checks passed; the full Vite build and real browser/PDF workflow were not run in the packaging environment.
 
 ## v0.22.1 — Calendar-year filenames
 
@@ -412,7 +419,7 @@ Version 0.5 added a more complete editor layer:
   - `{order:02}`
   - `{label}`
   - `{description}`
-  - `{date}`
+  - `{date}` (prepIndex-style filename prefix; display date is unchanged)
   - `{startPage}`
   - `{endPage}`
   - `{original}`

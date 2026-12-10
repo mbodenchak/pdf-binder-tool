@@ -1,4 +1,5 @@
 import './styles.css';
+import { filenameDatePrefix, renderFilenameTemplateRaw } from './filename-template.js';
 import {initPrepareWorkspace} from './prepare-workspace.js';
 import {physicalTabNumbers, mapVolumeRows, recoverPartitionRecords, createPartitionManifest, checkVolumeIndex, partitionRecords} from './split-manifest.js';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -1500,7 +1501,7 @@ function parsePastedRowNumber(value) {
 
 function looksLikePastedIndexDate(value) {
   const text = normalizePastedCell(value);
-  return /^(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{4}\s*[-–]\s*\d{4}|\d{4})$/.test(text);
+  return !!text && (filenameDatePrefix(text) !== null || /^(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{4}\s*[-–]\s*\d{4}|\d{4})$/.test(text));
 }
 
 function normalizePastedCell(value) {
@@ -2293,6 +2294,7 @@ function validateSections(sections) {
     if (!rawFilename) issues.errors.push('Output filename is blank.');
     if (!description) issues.warnings.push('Description is blank.');
     if(!indexDateKey(section.date) && parsePrepFilename(splitFilename(section)).type==='Review')issues.warnings.push('Date metadata requires review in prepIndex.');
+    if (!section.filenameLocked && /\{\s*date(?:\s*:[^}]*)?\s*\}/.test(els.filenameTemplate.value) && filenameDatePrefix(section.date) === null) issues.warnings.push('Date cannot be converted to the standard filename prefix; review the date or edit the output filename.');
     if (!label) issues.warnings.push('Label is blank.');
     if (section.pageCount > 150) issues.warnings.push(`Large section: ${section.pageCount} pages.`);
 
@@ -2398,25 +2400,6 @@ function renderFilenameTemplate(template, context) {
   return sanitizePdfFilename(renderFilenameTemplateRaw(template, context));
 }
 
-function renderFilenameTemplateRaw(template, context) {
-  const source = String(template || '').trim() || '{order:02} - {description}.pdf';
-  let rendered = source.replace(/\{([^}]+)\}/g, (_, tokenText) => {
-    const [token, format] = String(tokenText).split(':');
-    const key = token.trim();
-    let value = context[key] ?? '';
-
-    if (key === 'order' && format && /^0?\d+$/.test(format)) {
-      const width = Number(format.replace(/^0/, '')) || Number(format);
-      value = String(value).padStart(width, '0');
-    }
-
-    return String(value);
-  });
-
-  rendered = rendered.replace(/\s+/g, ' ').trim();
-  if (!rendered.toLowerCase().endsWith('.pdf')) rendered += '.pdf';
-  return rendered;
-}
 
 function splitSignature(sections=getSections()){return JSON.stringify(sections.map(s=>[s.key,s.startPage,s.endPage]));}
 function splitAssociationStale(){return !!splitState.recovery&&splitState.recovery.signature!==splitSignature();}
