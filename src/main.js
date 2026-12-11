@@ -1,4 +1,5 @@
 import './styles.css';
+import { populatedSourceSections, trailingSplitTabCount, capacitySummary, capacityMetadata, appendUnusedTabs } from './tab-capacity.js';
 import { filenameDatePrefix, renderFilenameTemplateRaw, sanitizePdfFilename, sanitizeRecordFilename, renderRecordFilename, splitRecoveryFilenameFields, RECORD_FILENAME_TEMPLATE, SAFE_FILENAME_MAX_LENGTH, WINDOWS_RESERVED_BASENAMES } from './filename-template.js';
 import {initPrepareWorkspace} from './prepare-workspace.js';
 import {physicalTabNumbers, mapVolumeRows, recoverPartitionRecords, createPartitionManifest, checkVolumeIndex, partitionRecords} from './split-manifest.js';
@@ -605,7 +606,7 @@ els.volumesBinder.addEventListener('change', async (event) => {
   event.target.value = '';
 });
 els.volumesSplitAfter.addEventListener('change', () => {
-  const max = Math.max(1, volumesState.sourceTabs.length - 1);
+  const max = Math.max(1, volumesState.sourceSections.length - 1);
   const requested = Number.parseInt(els.volumesSplitAfter.value, 10);
   volumesState.splitAfter = Math.min(max, Math.max(1, Number.isFinite(requested) ? requested : 1));
   renderVolumesWorkspace();
@@ -630,6 +631,7 @@ els.volumesCreateBookmarks.addEventListener('change', renderVolumesWorkspace);
 els.volume1Name.addEventListener('change',renderVolumesWorkspace);els.volume2Name.addEventListener('change',renderVolumesWorkspace);
 els.volumesPreserveFrontMatter.addEventListener('change', renderVolumesWorkspace);
 els.volumesDownload.addEventListener('click', buildVolumes);
+for(const [mode,render] of [['insert',renderInsertWorkspace],['reorder',renderReorderWorkspace],['sync',renderSyncWorkspace],['volumes',renderVolumesWorkspace]])document.getElementById(`${mode}-preserve-unused-tabs`).addEventListener('change',render);
 partitionEl('volumes-prep-index').addEventListener('change',async e=>{
   const f=e.target.files[0];e.target.value='';if(!f||volumesState.building||volumesState.analyzing||!volumesState.file)return;
   volumesState.prepLoading=true;volumesState.prepError=null;volumesState.prepIndex=null;volumesState.metadataEdits.clear();renderVolumesWorkspace();
@@ -2129,6 +2131,7 @@ function getTabAssets() {
         order: index + 1,
         tabIndex,
         tabPage: tabIndex + 1,
+        empty: !section,
         label,
         filename: sanitizePdfFilename(label || `TAB ${index + 1}`),
       };
@@ -2400,12 +2403,13 @@ function renderFilenameTemplate(template, context) {
 }
 
 
-function splitSignature(sections=getSections()){return JSON.stringify(sections.map(s=>[s.key,s.startPage,s.endPage]));}
+function splitSignature(sections=getSections()){return JSON.stringify([sections.map(s=>[s.key,s.startPage,s.endPage]),[...splitState.tabMarkers].sort((a,b)=>a-b)]);}
 function splitAssociationStale(){return !!splitState.recovery&&splitState.recovery.signature!==splitSignature();}
 function splitPartitionStructure(){
   const sections=getSections();
-  if(!sections.length||sections.some(s=>s.boundary.type!=='tab')||sections.length!==splitState.tabMarkers.size||splitState.splitAfter.size)throw new Error('Recover original binder metadata only after marking all original tab dividers, with no extra normal cuts.');
-  const tabs=physicalTabNumbers(sections.map(s=>({detectedNumber:Number(String(splitState.detectedLabels.get(s.tabIndex)||s.label).match(/^TAB\s+(\d+)$/i)?.[1])})));
+  if(!sections.length||sections.some(s=>s.boundary.type!=='tab')||splitState.splitAfter.size)throw new Error('Recover original binder metadata only after marking all original tab dividers, with no extra normal cuts.');
+  trailingSplitTabCount(sections,splitState.tabMarkers);
+  const tabs=physicalTabNumbers([...splitState.tabMarkers].sort((a,b)=>a-b).map(tabIndex=>({detectedNumber:Number(String(splitState.detectedLabels.get(tabIndex)||sections.find(s=>s.tabIndex===tabIndex)?.label||'').match(/^TAB\s+(\d+)$/i)?.[1])})));
   return sections.map((s,i)=>({...s,originalPosition:i+1,originalTabNumber:tabs.numbers[i],documentId:makeId()}));
 }
 async function recoverSplitMetadata(file){
@@ -2446,6 +2450,7 @@ function splitPrepManifest(state){
     return {...old,filename,documentId:old?.documentId||meta.documentId,description:s.description,date:s.date||'REVIEW',originalPosition:old?.originalPosition||s.order,originalTabNumber:s.tabIndex==null?undefined:old?.originalTabNumber||Number(String(s.label).match(/^TAB\s+(\d+)$/i)?.[1])||undefined,originalFilename:originalKnown?(old.originalFilename||old.filename):undefined,filenameProvenance:originalKnown?(filename===(old.originalFilename||old.filename)?'Source filename':'Renamed on extraction'):'Reconstructed — original unknown',tabFilename:s.tabIndex!=null&&els.preserveTabPdfs.checked?sanitizePdfFilename(s.label):'',sourceStartPage:s.startPage,sourceEndPage:s.endPage,sourceTabPage:s.tabPage, startPage:1,endPage:s.pageCount,pageCount:s.pageCount};
   });
   const m=createPartitionManifest(entries,recovery?.records||[],{state,operation:'Split PDF',source:recovery?.source||splitState.file?.name,binderFilename:splitState.file?.name,validation:{issues:[...(recovery?.issues||[])],indexPresent:false}});
+  m.dividerAssets=getTabAssets().map(t=>({label:t.label,sourceTabPage:t.tabPage,empty:t.empty,exported:els.preserveTabPdfs.checked,filename:t.filename}));
   // Extracted files are separate PDFs: page ranges are local to each file.
   m.sections.forEach(r=>{if(/^REVIEW/i.test(r.status)||!indexDateKey(r.date))m.validation.issues.push({check:'Metadata review',position:r.order,expected:'Recognized date',actual:`${r.status} — ${r.date||'(missing)'}`});});
   return m;
@@ -2457,6 +2462,7 @@ function renderSplitPrepStatus(sections){
   partitionEl('split-clear-prep').disabled=busy||!splitState.recovery;
   partitionEl('split-export-prep').disabled=busy||stale||!sections.length;
   partitionEl('split-prep-summary').textContent=stale?'Divisions changed — reapply or clear original metadata before exporting.':splitState.recovery?`${splitState.recovery.source}: ${splitState.recovery.records.length} recovered records. Review metadata.`:'No original prepIndex associated. Extracted filenames will be recorded; unknown source names are marked reconstructed.';
+  if(splitState.tabMarkers.size){const empty=getTabAssets().filter(t=>t.empty);if(empty.length){const last=sections.at(-1)?.endIndex??-1;const interior=empty.filter(t=>t.tabIndex<last);partitionEl('split-prep-summary').textContent+=` ${empty.length} empty divider(s) excluded from document records; divider PDFs are ${els.preserveTabPdfs.checked?'included':'not included'} in the ZIP.${interior.length?' Interior empty divider(s): '+interior.map(t=>t.label).join(', ')+'. Verify the markers; automatic metadata recovery is blocked.':''}`;}}
 }
 function downloadPrepDraft(m,label){downloadBlob(new Blob([prepWorkbookBytes(m)],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),`${stripExtension(m.binderFilename||label)} - prepIndex draft.xlsx`);}
 async function splitAndDownload() {
@@ -2541,6 +2547,7 @@ function makeManifestObject() {
     tabs: tabAssets.map((tab) => ({
       order: tab.order,
       tabPage: tab.tabPage,
+      empty: tab.empty,
       label: tab.label,
       filename: tab.filename,
     })),
@@ -4593,7 +4600,7 @@ async function loadInsertBinder(file) {
 
     insertState.sourceTabs = canonicalizePositionalTabs(tabs);
     insertState.frontMatterPageIndexes = Array.from({ length: tabs[0].pageIndex }, (_, index) => index);
-    insertState.sourceSections = tabs.map((tab, index) => {
+    insertState.sourceSections = populatedSourceSections(tabs.map((tab, index) => {
       const nextTab = tabs[index + 1];
       const startPageIndex = tab.pageIndex + 1;
       const endPageIndex = nextTab ? nextTab.pageIndex - 1 : pdf.numPages - 1;
@@ -4607,7 +4614,7 @@ async function loadInsertBinder(file) {
         tabLabel: tab.label,
         pageIndexes,
       };
-    });
+    }));
 
     const rows = [];
     for (const pageIndex of insertState.frontMatterPageIndexes) {
@@ -4792,13 +4799,13 @@ function getInsertSourceCheck() {
 }
 function makeInsertManifest(plan,state='draft',validation={}) {
   const prior=getInsertBaseItems().map(b=>b.record);
-  return createInsertRevision(plan.items,prior,{state,source:insertState.prepIndex?.sourceFile||'',binderFilename:sanitizePdfFilename(els.insertOutputName.value||'Edited Binder.pdf'),validation,
-    tabNames:plan.items.map((_,i)=>{const a=getTabAssetForInsertPosition(i+1);return a.kind==='extra'?a.extraTab.file.name:a.kind==='source'?(prior[i]?.tabFilename||''):'';})});
+  return setSourceCapacity(createInsertRevision(plan.items,prior,{state,source:insertState.prepIndex?.sourceFile||'',binderFilename:sanitizePdfFilename(els.insertOutputName.value||'Edited Binder.pdf'),validation,
+    tabNames:plan.items.map((_,i)=>{const a=getTabAssetForInsertPosition(i+1);return a.kind==='extra'?a.extraTab.file.name:a.kind==='source'?(prior[i]?.tabFilename||`TAB ${i+1}.pdf`):'';})}),insertState,'insert',plan.items.length);
 }
 function getInsertPreparation(plan) {
   const source=getInsertSourceCheck();
   const issues=[...source.issues];
-  if(!insertState.sourceSections.length || plan.issues.length || source.hard.length) return {source,issues,manifest:null,indexPresent:false,indexChecked:false,indexMatches:null};
+  if(insertState.error || !insertState.sourceSections.length || plan.issues.length || source.hard.length) return {source,issues,manifest:null,indexPresent:false,indexChecked:false,indexMatches:null};
   const manifest=makeInsertManifest(plan);
   for(const r of manifest.sections)if(/^REVIEW/i.test(r.status))issues.push({check:'prepIndex review',position:r.order,expected:'Resolved metadata',actual:r.status+' — '+r.filename});
   const rows=getInsertActiveIndexRows();
@@ -4815,6 +4822,7 @@ function setChronologicalInsertStatus(message='', type='') {
 }
 function applyChronologicalInsert() {
   try {
+    if(insertState.error)throw new Error(insertState.error);
     const source=getInsertSourceCheck(); if(source.hard.length)throw new Error(source.hard[0]);
     const proposed=proposeChronologicalInsert(getInsertBaseItems(),insertState.operations);
     proposed.forEach(p=>{insertState.operations.find(o=>o.id===p.id).position=p.position;});
@@ -5038,7 +5046,7 @@ function renderInsertWorkspace() {
     const extraNote = insertState.extraTabs.length
       ? ` ${insertState.extraTabs.length} extra tab PDF${insertState.extraTabs.length === 1 ? '' : 's'} loaded.`
       : '';
-    els.insertAnalysisSummary.textContent = `${insertState.file.name} — ${insertState.pageCount} pages, ${insertState.sourceTabs.length} TAB position${insertState.sourceTabs.length === 1 ? '' : 's'}.`;
+    els.insertAnalysisSummary.textContent = `${insertState.file.name} — ${insertState.pageCount} pages, ${insertState.sourceSections.length} documents, ${insertState.sourceTabs.length} physical tabs.`;
     els.insertAnalysisSummary.className = 'index-detection-summary success';
     const oldIndexPages = getInsertOldIndexPageIndexes();
     const frontMatterNote = insertState.replacementIndexFile && oldIndexPages.length
@@ -5049,6 +5057,7 @@ function renderInsertWorkspace() {
 
   renderInsertOperationsTable();
   const plan = getInsertPlan();
+  if(insertState.file&&!insertState.analyzing&&!insertState.error)els.insertStructureNote.textContent+=' '+sourceCapacityNote(insertState,'insert',plan.items.length);
   const prep = getInsertPreparation(plan);
   renderInsertPreparation(plan,prep);
   const validation = validateInsertPlan(plan,prep);
@@ -5304,6 +5313,8 @@ async function buildInsertedBinder() {
       Object.assign(manifest.sections[i],{tabPage:tabPageIndex+1,tabStartPage:tabPageIndex+1,tabEndPage:contentPageIndex,startPage:contentPageIndex+1,endPage:output.getPageCount(),pageCount:output.getPageCount()-contentPageIndex});
     }
 
+    await copyUnusedSourceTabs(output,source,insertState,'insert',plan.items.length,manifest,bookmarks,els.insertCreateBookmarks.checked);
+
     const indexState = getInsertIndexLinkState(plan.items.length);
     const activeIndexRows = getInsertActiveIndexLinks();
     let refreshedLinks = 0;
@@ -5416,6 +5427,7 @@ function getEditPreparation(mode){
   if(!entries.length||entries.some(r=>!r))return result;
   entries=entries.map((r,i)=>{const tab=mode==='sync'?getSyncTabAsset(i+1):null;return {...r,tabFilename:tab?.kind==='extra'?tab.extraTab.file.name:(source.prior[i]?.tabFilename||'')};});
   const manifest=makeEditManifest(entries,source.prior,{state:'draft',operation:mode==='sync'?'Sync':'Reorder',source:s.prepIndex?.sourceFile||'',binderFilename:sanitizePdfFilename(editEl(mode,'output-name').value||'Edited Binder.pdf')});
+  setSourceCapacity(manifest,s,mode,entries.length);
   if(mode==='reorder'&&getManualActiveLinks('reorder')!=null)issues.push({check:'Manual link review',position:'',expected:'Confirm all manually assigned destinations',actual:'Manual link rectangles and targets are not verified by numbered-row metadata.'});
   const checked=checkEditRevision(manifest,rows,indexPresent,issues);
   return {...result,...checked,manifest};
@@ -5473,6 +5485,21 @@ function wireEditManifestControls(mode){
     }catch(e){editStatus(mode,`Could not export draft: ${friendlyError(e)}`,'error');}
   });
 }
+function preserveUnusedSourceTabs(mode){return document.getElementById(`${mode}-preserve-unused-tabs`).checked;}
+function setSourceCapacity(manifest,state,mode,finalCount){
+  manifest.tabCapacity=capacityMetadata(state.sourceTabs,state.sourceSections.length,finalCount,preserveUnusedSourceTabs(mode));
+  return manifest;
+}
+async function copyUnusedSourceTabs(output,source,state,mode,finalCount,manifest,bookmarks,createBookmarks){
+  setSourceCapacity(manifest,state,mode,finalCount);
+  await appendUnusedTabs({tabs:state.sourceTabs,finalCount,preserve:preserveUnusedSourceTabs(mode),
+    append:i=>appendSourcePageIndexes(output,source,[i]),pageCount:()=>output.getPageCount(),bookmarks,createBookmarks,capacity:manifest.tabCapacity});
+}
+function sourceCapacityNote(state,mode,finalCount){
+  const spare=Math.max(0,state.sourceTabs.length-finalCount);
+  const extra=Math.max(0,finalCount-state.sourceTabs.length);
+  return `${capacitySummary(state.sourceTabs,state.sourceSections.length)}. ${extra?`${extra} additional tab position(s) needed beyond source capacity.`:`${spare} unused source tab(s) will be ${preserveUnusedSourceTabs(mode)?'retained':'omitted'}.`}`;
+}
 function recordEditPages(manifest,position,tabStart,contentStart,end){if(end<=contentStart)throw new Error(`No content pages copied at position ${position}.`);Object.assign(manifest.sections[position-1],{tabPage:tabStart+1,tabStartPage:tabStart+1,tabEndPage:contentStart,startPage:contentStart+1,endPage:end,pageCount:end-contentStart});}
 async function downloadEditRevision(mode,manifest,bytes,filename,pageCount,indexPageCount,links){
   Object.assign(manifest,{pageCount,indexPageCount,indexLinksCreated:links});const stem=stripExtension(filename), workbook=prepWorkbookBytes(manifest);
@@ -5524,7 +5551,7 @@ async function loadSyncBinder(file) {
 
     syncState.sourceTabs = canonicalizePositionalTabs(tabs);
     syncState.frontMatterPageIndexes = Array.from({ length: tabs[0].pageIndex }, (_, index) => index);
-    syncState.sourceSections = tabs.map((tab, index) => {
+    syncState.sourceSections = populatedSourceSections(tabs.map((tab, index) => {
       const nextTab = tabs[index + 1];
       const startPageIndex = tab.pageIndex + 1;
       const endPageIndex = nextTab ? nextTab.pageIndex - 1 : pdf.numPages - 1;
@@ -5538,7 +5565,7 @@ async function loadSyncBinder(file) {
         tabLabel: tab.label,
         pageIndexes,
       };
-    });
+    }));
 
     const rows = [];
     for (const pageIndex of syncState.frontMatterPageIndexes) {
@@ -5954,7 +5981,7 @@ function renderSyncWorkspace() {
     els.syncAnalysisSummary.textContent = `Could not analyze ${syncState.file.name}.`;
     els.syncAnalysisSummary.className = 'index-detection-summary error';
   } else {
-    els.syncAnalysisSummary.textContent = `${syncState.file.name} — ${syncState.sourceTabs.length} existing position${syncState.sourceTabs.length === 1 ? '' : 's'}, ${syncState.oldIndexRows.length} old index row${syncState.oldIndexRows.length === 1 ? '' : 's'}.`;
+    els.syncAnalysisSummary.textContent = `${syncState.file.name} — ${syncState.sourceSections.length} existing documents, ${syncState.sourceTabs.length} physical tabs, ${syncState.oldIndexRows.length} old index row${syncState.oldIndexRows.length === 1 ? '' : 's'}.`;
     els.syncAnalysisSummary.className = 'index-detection-summary success';
   }
 
@@ -5964,6 +5991,7 @@ function renderSyncWorkspace() {
   const fileNote = `${syncState.newFiles.length} new PDF${syncState.newFiles.length === 1 ? '' : 's'} supplied`;
   const tabNote = syncState.extraTabs.length ? `; ${syncState.extraTabs.length} extra tab PDF${syncState.extraTabs.length === 1 ? '' : 's'} loaded` : '';
   els.syncStructureNote.textContent = `${oldNote}; ${newNote}; ${fileNote}${tabNote}. The new index row order defines the final binder order.`;
+  if(syncState.file&&!syncState.analyzing&&!syncState.error)els.syncStructureNote.textContent+=' '+sourceCapacityNote(syncState,'sync',newRows.length||syncState.sourceSections.length);
 
   renderSyncTable(validation.prep);
   renderSyncOmissions();
@@ -6141,6 +6169,8 @@ async function buildSyncedBinder() {
       recordEditPages(manifest,position,tabPageIndex,contentTargets[position-1],output.getPageCount());
     }
 
+    await copyUnusedSourceTabs(output,source,syncState,'sync',newRows.length,manifest,bookmarks,els.syncCreateBookmarks.checked);
+
     setSyncStatus(`Creating ${newRows.length} index link${newRows.length === 1 ? '' : 's'}…`);
     if(allowLinks)newRows.forEach((row) => {
       const sourcePageIndex = indexStart + row.pageIndex;
@@ -6223,7 +6253,7 @@ async function loadReorderBinder(file) {
 
     reorderState.sourceTabs = canonicalizePositionalTabs(tabs);
     reorderState.frontMatterPageIndexes = Array.from({ length: tabs[0].pageIndex }, (_, index) => index);
-    reorderState.sourceSections = tabs.map((tab, index) => {
+    reorderState.sourceSections = populatedSourceSections(tabs.map((tab, index) => {
       const nextTab = tabs[index + 1];
       const startPageIndex = tab.pageIndex + 1;
       const endPageIndex = nextTab ? nextTab.pageIndex - 1 : pdf.numPages - 1;
@@ -6237,7 +6267,7 @@ async function loadReorderBinder(file) {
         tabLabel: tab.label,
         pageIndexes,
       };
-    });
+    }));
 
     const rows = [];
     for (const pageIndex of reorderState.frontMatterPageIndexes) {
@@ -6422,13 +6452,13 @@ function renderReorderWorkspace() {
     const indexNote = reorderState.indexRows.length
       ? `${reorderState.indexRows.length} numbered index row${reorderState.indexRows.length === 1 ? '' : 's'} detected in front matter.`
       : 'No numbered index rows detected in front matter.';
-    els.reorderAnalysisSummary.textContent = `${reorderState.file.name} — ${reorderState.pageCount} pages, ${reorderState.sourceTabs.length} TAB position${reorderState.sourceTabs.length === 1 ? '' : 's'}.`;
+    els.reorderAnalysisSummary.textContent = `${reorderState.file.name} — ${reorderState.pageCount} pages, ${reorderState.sourceSections.length} documents, ${reorderState.sourceTabs.length} physical tabs.`;
     els.reorderAnalysisSummary.className = 'index-detection-summary success';
     const oldIndexPages = getReorderOldIndexPageIndexes();
     const frontMatterNote = reorderState.replacementIndexFile && oldIndexPages.length
       ? `${Math.max(0, reorderState.frontMatterPageIndexes.length - oldIndexPages.length)} non-index front-matter page${Math.max(0, reorderState.frontMatterPageIndexes.length - oldIndexPages.length) === 1 ? '' : 's'} will be preserved; ${oldIndexPages.length} detected old index page${oldIndexPages.length === 1 ? '' : 's'} will be replaced.`
       : `${reorderState.frontMatterPageIndexes.length} front-matter page${reorderState.frontMatterPageIndexes.length === 1 ? '' : 's'} will be preserved.`;
-    els.reorderStructureNote.textContent = `${frontMatterNote} ${indexNote}`;
+    els.reorderStructureNote.textContent = `${frontMatterNote} ${indexNote} ${sourceCapacityNote(reorderState,'reorder',reorderState.items.length)}`;
   }
 
   const validation = validateReorderPlan();
@@ -6737,6 +6767,8 @@ async function buildReorderedBinder() {
       recordEditPages(manifest,position,tabPageIndex,contentPageIndex,output.getPageCount());
     }
 
+    await copyUnusedSourceTabs(output,source,reorderState,'reorder',reorderState.items.length,manifest,bookmarks,els.reorderCreateBookmarks.checked);
+
     const indexState = getReorderIndexLinkState();
     const activeIndexRows = getReorderActiveIndexLinks();
     let refreshedLinks = 0;
@@ -6844,7 +6876,7 @@ async function loadVolumesBinder(file) {
     volumesState.sourceTabs = canonicalizePositionalTabs(tabs).map((t,i)=>({...t,originalTabNumber:physical.numbers[i],label:`TAB ${physical.numbers[i]}`}));
     volumesState.physicalReliable=physical.reliable;
     volumesState.frontMatterPageIndexes = Array.from({ length: tabs[0].pageIndex }, (_, index) => index);
-    volumesState.sourceSections = tabs.map((tab, index) => {
+    volumesState.sourceSections = populatedSourceSections(tabs.map((tab, index) => {
       const nextTab = tabs[index + 1];
       const startPageIndex = tab.pageIndex + 1;
       const endPageIndex = nextTab ? nextTab.pageIndex - 1 : pdf.numPages - 1;
@@ -6857,7 +6889,7 @@ async function loadVolumesBinder(file) {
           ? Array.from({ length: endPageIndex - startPageIndex + 1 }, (_, offset) => startPageIndex + offset)
           : [],
       };
-    });
+    }));
 
     const rows = [];
     for (const pageIndex of volumesState.frontMatterPageIndexes) {
@@ -6867,7 +6899,8 @@ async function loadVolumesBinder(file) {
     }
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     volumesState.indexRows = rows;
-    volumesState.splitAfter = Math.max(1, Math.min(tabs.length - 1, Math.ceil(tabs.length / 2)));
+    if(volumesState.sourceSections.length<2) throw new Error('At least two populated documents are required to split into volumes.');
+    volumesState.splitAfter = Math.max(1, Math.min(volumesState.sourceSections.length - 1, Math.ceil(volumesState.sourceSections.length / 2)));
   } catch (error) {
     console.error(error);
     volumesState.error = friendlyError(error);
@@ -6886,7 +6919,7 @@ async function loadVolumeIndex(volumeNumber, file) {
     setVolumesStatus(`Volume ${volumeNumber} index must be a PDF file.`, 'error');
     return;
   }
-  if(volumesState.building||volumesState.analyzing||volumesState.index1Loading||volumesState.index2Loading||volumesState.sourceTabs.length<2)return;
+  if(volumesState.building||volumesState.analyzing||volumesState.index1Loading||volumesState.index2Loading||volumesState.sourceSections.length<2)return;
   const fileKey = volumeNumber === 1 ? 'index1File' : 'index2File';
   const infoKey = volumeNumber === 1 ? 'index1Info' : 'index2Info';
   const loadingKey = volumeNumber === 1 ? 'index1Loading' : 'index2Loading';
@@ -6928,7 +6961,7 @@ function getOldVolumeIndexPageIndexes() {
 }
 
 function getVolumeRange(volumeNumber) {
-  const total = volumesState.sourceTabs.length;
+  const total = volumesState.sourceSections.length;
   const split = volumesState.splitAfter;
   return volumeNumber === 1 ? { start: 1, end: split } : { start: split + 1, end: total };
 }
@@ -6945,7 +6978,7 @@ function getVolumeIndexMapping(volumeNumber,records=null) {
   const file = volumeNumber === 1 ? volumesState.index1File : volumesState.index2File;
   if (!file) return {ok:true,mode:'none',links:[],issues:[],reason:''};
   if (!info || info.error) return {ok:false,mode:'error',links:[],issues:[],reason:info?.error||'Index analysis is incomplete.'};
-  if(volumesState.sourceTabs.length<2)return {ok:false,mode:'error',links:[],issues:[],reason:'Open the source binder first.'};
+  if(volumesState.sourceSections.length<2)return {ok:false,mode:'error',links:[],issues:[],reason:'Open the source binder first.'};
   const subset=(records||volumeRecords()).filter(r=>r.volume===volumeNumber);
   const mapping=checkVolumeIndex(subset,info.rows||[],subset.map(r=>r.originalTabNumber));
   return {...mapping,links:mapping.links.map(r=>({...r,originalPosition:subset[r.number-1].originalPosition}))};
@@ -6956,10 +6989,15 @@ function volumePreparation(){
   records.forEach(r=>r.volumeFilename=names[r.volume-1]);
   const base={operation:'Split into Volumes',source:volumesState.prepIndex?.sourceFile||volumesState.file.name,state:'draft'};
   const master=createPartitionManifest(records,recovery.records,{...base,binderFilename:volumesState.file.name,validation:{issues:[...recovery.issues]}});
+  setSourceCapacity(master,volumesState,'volumes',records.length);
   const maps=[1,2].map(n=>{const map=getVolumeIndexMapping(n,master.sections);if(map.mode!=='none'&&map.ok&&(!volumesState.physicalReliable||recovery.issues.some(i=>i.check==='Original index unverified'||i.check==='Original metadata incomplete'))){return {...map,ok:false,links:[],reason:'Original tab structure or source metadata is unverified. Automatic links are withheld.'};}return map;});
   const manifests=[1,2].map(n=>{
     const selected=records.filter(r=>r.volume===n), map=maps[n-1], present=!!volumesState[`index${n}File`];
     const m=createPartitionManifest(selected,recovery.records,{...base,binderFilename:names[n-1],validation:{indexPresent:present,indexChecked:present,indexMatches:present?map.ok:null,issues:[...recovery.issues,...map.issues]}});
+    const range=getVolumeRange(n);
+    const tabs=volumesState.sourceTabs.slice(range.start-1,n===1?range.end:undefined);
+    m.tabCapacity=capacityMetadata(tabs,selected.length,selected.length,preserveUnusedSourceTabs('volumes'));
+    m.tabCapacity.placeholders.forEach(t=>{t.volume=n;t.volumePosition=t.position-range.start+1;});
     // Volume export is a partition, not a deletion of the other volume's records.
     m.changes=m.changes.filter(c=>c.operation!=='Removed');
     return m;
@@ -6989,11 +7027,11 @@ function renderVolumePreparation(prep){
 function validateVolumesPlan() {
   const errors = [];
   const warnings = [];
-  const total = volumesState.sourceTabs.length;
+  const total = volumesState.sourceSections.length;
   if (!volumesState.file) errors.push('Open a completed binder.');
   if (volumesState.analyzing) errors.push('Binder analysis is still running.');
   if (volumesState.error) errors.push(volumesState.error);
-  if (volumesState.file && !volumesState.analyzing && total < 2) errors.push('At least two positional tabs are required.');
+  if (volumesState.file && !volumesState.analyzing && total < 2) errors.push('At least two populated documents are required.');
   if (total >= 2 && (volumesState.splitAfter < 1 || volumesState.splitAfter >= total)) errors.push(`Choose a split point between TAB 1 and TAB ${total - 1}.`);
   if (volumesState.index1Loading || volumesState.index2Loading) errors.push('Index analysis is still running.');
   if(volumesState.prepLoading)errors.push('prepIndex is loading.');
@@ -7013,7 +7051,7 @@ function validateVolumesPlan() {
 }
 
 function renderVolumesWorkspace() {
-  const total = volumesState.sourceTabs.length;
+  const total = volumesState.sourceSections.length;
   const prep=total>=2&&volumesState.splitAfter>=1&&volumesState.splitAfter<total?volumePreparation():null;
   renderVolumePreparation(prep);
   els.volumesSplitAfter.disabled = volumesState.analyzing || total < 2;
@@ -7040,7 +7078,7 @@ function renderVolumesWorkspace() {
   } else if (volumesState.error) {
     els.volumesAnalysisSummary.textContent = 'Analysis failed.';
   } else {
-    els.volumesAnalysisSummary.textContent = `${total} positional tab${total === 1 ? '' : 's'} detected across ${volumesState.pageCount} pages.`;
+    els.volumesAnalysisSummary.textContent = `${capacitySummary(volumesState.sourceTabs,total)} across ${volumesState.pageCount} pages.`;
   }
 
   if (total >= 2) {
@@ -7054,6 +7092,8 @@ function renderVolumesWorkspace() {
       : 0;
     els.volumesStructureNote.textContent = `Split after positional TAB ${volumesState.splitAfter}. Original printed TAB pages are preserved. ${oldIndexPages.length ? `${oldIndexPages.length} detected old index page${oldIndexPages.length === 1 ? '' : 's'} will be omitted.` : 'No old index pages were detected.'} ${preserved ? `${preserved} other front-matter page${preserved === 1 ? '' : 's'} will stay in Volume 1.` : ''}`;
   }
+
+  if(total>=2&&!volumesState.error)els.volumesStructureNote.textContent+=` ${volumesState.sourceTabs.length-total} trailing placeholder(s) will be ${preserveUnusedSourceTabs('volumes')?'retained in Volume 2':'omitted'}.`;
 
   const renderIndexStatus = (volumeNumber, element) => {
     const file = volumeNumber === 1 ? volumesState.index1File : volumesState.index2File;
@@ -7144,6 +7184,8 @@ async function buildSingleVolume(source, volumeNumber, manifest, indexMapping) {
     recordEditPages(manifest,position-start+1,tabOutputIndex,contentOutputIndex,output.getPageCount());
   }
 
+  if(volumeNumber===2) await appendUnusedTabs({tabs:volumesState.sourceTabs,finalCount:end,preserve:preserveUnusedSourceTabs('volumes'),append:i=>appendSourcePageIndexes(output,source,[i]),pageCount:()=>output.getPageCount(),bookmarks,createBookmarks:els.volumesCreateBookmarks.checked,capacity:manifest.tabCapacity});
+
   let linked = 0;
   if (indexFile && indexStart != null && indexMapping.ok) {
     indexMapping.links.forEach((row) => {
@@ -7184,6 +7226,7 @@ async function buildVolumes() {
     zip.file(name1, vol1.bytes);
     zip.file(name2, vol2.bytes);
     prep.manifests.forEach((m,i)=>{const stem=`Volume ${i+1}`;zip.file(`${stem} - prepIndex.xlsx`,prepWorkbookBytes(m));zip.file(`${stem} - binder-manifest.json`,JSON.stringify(m,null,2));zip.file(`${stem} - change-log.csv`,auditCsv(m.changes));});
+    prep.master.tabCapacity.placeholders=prep.manifests[1].tabCapacity.placeholders.map(t=>({...t,volume:2}));
     prep.master.state='built';prep.master.validation.override=override;prep.master.validation.automaticLinksSuppressed=prep.manifests.some(m=>m.validation.automaticLinksSuppressed);
     prep.master.sections.forEach(r=>{const actual=prep.manifests[r.volume-1].sections[r.volumePosition-1];Object.assign(r,{startPage:actual.startPage,endPage:actual.endPage,pageCount:actual.pageCount,tabPage:actual.tabPage,volumeFilename:prep.names[r.volume-1]});});
     zip.file('Master - prepIndex.xlsx',prepWorkbookBytes(prep.master));zip.file('master-manifest.json',JSON.stringify(prep.master,null,2));zip.file('change-log.csv',auditCsv(prep.master.changes));

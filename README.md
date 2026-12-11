@@ -1,4 +1,13 @@
-# PDF Binder Tool — browser-only MVP v0.22.4
+# PDF Binder Tool — browser-only MVP v0.22.5
+
+## v0.22.5 — Trailing empty tab capacity
+
+- Insert, Reorder, Sync and Volumes distinguish populated document sections from physical dividers. Adjacent trailing TAB pages with no intervening content are spare capacity, not document/index rows. Interior empty tabs block editing; verify the source instead of renumbering it. A blank content page is still a page and is never automatically discarded.
+- Insert and Sync reuse existing physical divider pages before requesting additional tab PDFs. In Options & reset, **Preserve unused trailing tabs** defaults to on. It copies remaining source dividers unchanged, with optional bookmarks, and no document index destinations. Sync may also retain positional dividers freed by explicitly approved document omissions.
+- Volume split selection is based on populated documents. Unused source tabs go at the end of Volume 2 by default; the option can omit them. Index reconciliation still requires one row per populated document.
+- Split metadata recovery accepts trailing empty dividers. Split PDF emits no empty content PDFs; the existing preserve-tab-PDFs checkbox controls divider extraction, including placeholders. Interior gaps block automatic metadata recovery. Changing even an empty divider marker invalidates the metadata association.
+- JSON manifests separately record tab capacity / divider assets; prepIndex document rows exclude placeholders. Build Binder continues using only the tab PDFs needed for populated documents.
+- Preserve your existing package-lock.json. Use Node 22, `npm ci --include=optional`, `npm test`, `npm run build`.
 
 ## v0.22.4 — Flexible date prefixes and visible insertion diagnostics
 
