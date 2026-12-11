@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filenameDatePrefix, renderFilenameTemplateRaw } from '../src/filename-template.js';
+import { filenameDatePrefix, renderFilenameTemplateRaw, renderRecordFilename, sanitizeRecordFilename, sanitizePdfFilename, splitRecoveryFilenameFields, RECORD_FILENAME_TEMPLATE } from '../src/filename-template.js';
 import { parsePrepFilename } from '../src/manifest-engine.js';
 
 test('date template formats exact dates from the reported split workflow', () => {
@@ -33,4 +33,49 @@ test('existing template tokens, zero padding and default behavior stay intact', 
   assert.equal(renderFilenameTemplateRaw('',record),'03 - FBA.pdf');
   assert.equal(renderFilenameTemplateRaw('{order:02} {label} {description} {startPage}-{endPage} {original}',record),'03 TAB 3 FBA 7-12 Binder.pdf');
   assert.equal(renderFilenameTemplateRaw('{date} {description}.PDF',record),'23.01.31 FBA.PDF');
+});
+
+test('record filename encoding preserves slash and colon semantics on reimport', () => {
+  const records = [
+    {date:'01/10/2023',description:'IEP (Plan Review/Reeval) - signed w consent 1/15',filename:'23.01.10 IEP (Plan Review_Reeval) - signed w consent 1_15.pdf'},
+    {date:'11/18/2026',description:'Email at 8:36pm - Re: Record Request',filename:'26.11.18 Email at 8^36pm - Re^ Record Request.pdf'},
+    {date:'2026',description:'IEE Service Logs',filename:'2026 IEE Service Logs.pdf'},
+    {date:'05/2026',description:'Speech/Language Report',filename:'26.05 Speech_Language Report.pdf'},
+    {date:'2025-2026',description:'Report Cards',filename:'25-26 Report Cards.pdf'},
+    {date:'Undated',description:'Parent Input: Part 1',filename:'[undated] Parent Input^ Part 1.pdf'},
+  ];
+  for(const record of records){
+    const name=renderRecordFilename(RECORD_FILENAME_TEMPLATE,record);
+    assert.equal(name,record.filename);
+    const parsed=parsePrepFilename(name);
+    assert.equal(parsed.description,record.description);
+    assert.equal(parsed.display,record.date);
+  }
+});
+
+test('index recovery generates unlocked record names, original prepIndex names stay locked', () => {
+  assert.deepEqual(splitRecoveryFilenameFields({filename:'26.01.01 [Recovered TAB 1].pdf',recovered:true}),{filename:undefined,filenameLocked:false});
+  assert.deepEqual(splitRecoveryFilenameFields({filename:'26.01.01 Original  Name.pdf',recovered:false}),{filename:'26.01.01 Original  Name.pdf',filenameLocked:true});
+  const record={date:'01/10/2023',description:'IEP NOM for 2/15'};
+  assert.equal(renderRecordFilename(RECORD_FILENAME_TEMPLATE,record),'23.01.10 IEP NOM for 2_15.pdf');
+  assert.equal(renderRecordFilename(RECORD_FILENAME_TEMPLATE,{...record,date:'01/11/2023'}),'23.01.11 IEP NOM for 2_15.pdf');
+});
+
+test('record-specific punctuation encoding does not change generic binder filename rules', () => {
+  assert.equal(sanitizeRecordFilename('Email at 8:36 - RE: AP/IEP.pdf'),'Email at 8^36 - RE^ AP_IEP.pdf');
+  assert.equal(sanitizePdfFilename('Email at 8:36 - RE: AP/IEP.pdf'),'Email at 8-36 - RE - AP - IEP.pdf');
+  assert.equal(sanitizeRecordFilename('CON.pdf'),'_CON.pdf');
+  const long=renderRecordFilename(RECORD_FILENAME_TEMPLATE,{date:'01/10/2023',description:'A'.repeat(200)});
+  assert.equal(long.length,120);
+  assert.ok(long.startsWith('23.01.10 '));
+  assert.ok(long.endsWith('.pdf'));
+  assert.equal(filenameDatePrefix('02/29/2025'),null);
+  assert.equal(parsePrepFilename(renderRecordFilename(RECORD_FILENAME_TEMPLATE,{date:'',description:'Report'})).type,'Review');
+});
+
+test('flexible input prefixes are standardized when generating new filenames',()=>{
+  for(const [input,expected] of [['26.4.08','26.04.08'],['26.4.8','26.04.08'],['26.04.8','26.04.08'],['26.4','26.04'],['2026-2027','26-27'],['2099-2100','99-00']]){
+    assert.equal(filenameDatePrefix(input),expected);
+    assert.equal(renderRecordFilename(RECORD_FILENAME_TEMPLATE,{date:input,description:'AP/IEP: Notes'}),`${expected} AP_IEP^ Notes.pdf`);
+  }
 });

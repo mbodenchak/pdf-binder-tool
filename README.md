@@ -1,4 +1,18 @@
-# PDF Binder Tool — browser-only MVP v0.22.2
+# PDF Binder Tool — browser-only MVP v0.22.4
+
+## v0.22.4 — Flexible date prefixes and visible insertion diagnostics
+
+- Shared filename parsing accepts one- or two-digit months/days (`26.4.08`, `26.4.8`, `26.4`) and consecutive four-digit school-year ranges (`2026-2027`, including `2099-2100`). The original filename is preserved for exact matching. Display dates and generated filename templates remain canonical (`04/08/2026`, `04/2026`, `2026-2027`; `26.04.08`, `26.04`, `26-27`). Invalid dates and nonconsecutive ranges still require review.
+- All new exported prepIndex workbooks use corresponding flexible date formulas. Older standalone workbooks are not modified automatically.
+- Insert Documents retains the all-or-nothing chronological proposal and preserves existing document order. Errors identify each blocking new PDF or original tab, or the first out-of-order pair of original tabs. A local status panel directly above the operation table displays proposal success or failure; changing inputs clears obsolete feedback. Manual insertion and replacement are unchanged.
+- No dependency changes. Retain the existing package-lock.json, .git and .github; use Node 22 before npm ci --include=optional. All 55 Node tests, JavaScript syntax and HTML ID checks passed. Workbook tests verify formula construction and cached values, not live Excel recalculation. Full Vite build and live browser/PDF tests require local verification.
+
+## v0.22.3 — Reusable filenames from recovered indexes
+
+- Recover original index automatically selects `{date} {description}.pdf` for reconstructed source names, instead of locking `[Recovered TAB n]` placeholders. The recovered description and display date stay unchanged; later edits regenerate the automatic filename. Real names supplied by prepIndex remain locked unless Apply template to all is used.
+- Split record filename generation, bulk-paste previews, and unsafe manual filename cleanup encode `/` as `_` and `:` as `^` before other safety rules. Prepare Records decodes these placeholders. General binder and volume output names are unchanged.
+- Duplicate output names remain a blocking issue; review and distinguish the files manually. Missing/unsupported dates still require review, and long automatic filenames may be shortened. Exported manifests use actual extraction names, retaining provenance and document identity.
+- No dependency changes. Preserve your existing package-lock.json and use Node 22 before installing. All 51 Node tests and JavaScript syntax checks passed. The full Vite build and real browser extraction require local verification.
 
 ## v0.22.2 — Filename template date prefixes
 

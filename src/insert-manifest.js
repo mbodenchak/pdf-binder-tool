@@ -1,15 +1,10 @@
-import {createBinderManifest, parsePrepFilename, isCalendarYear} from './manifest-engine.js';
+import {createBinderManifest, parsePrepFilename} from './manifest-engine.js';
+import {filenameDatePrefix} from './filename-template.js';
 
 // The existing PDF's physical position, not the replacement index, identifies a record.
 export function recoverInsertRecord(section, row) {
   const date = String(row?.date || '').trim();
-  let prefix = '', m;
-  if ((m=date.match(/^(\d{1,2})\/(\d{1,2})\/(20\d{2})$/))) prefix=`${m[3].slice(2)}.${m[1].padStart(2,'0')}.${m[2].padStart(2,'0')}`;
-  else if ((m=date.match(/^(\d{1,2})\/(20\d{2})$/))) prefix=`${m[2].slice(2)}.${m[1].padStart(2,'0')}`;
-  else if ((m=date.match(/^(20\d{2})\s*[-–]\s*(20\d{2})$/))) prefix=`${m[1].slice(2)}-${m[2].slice(2)}`;
-  else if (isCalendarYear(date)) prefix=date;
-  else if (/^undated$/i.test(date)) prefix='[undated]';
-  if (parsePrepFilename(`${prefix} Record.pdf`).type==='Review') prefix='';
+  const prefix=filenameDatePrefix(date)||'';
   return {order:section.originalPosition, filename:`${prefix ? prefix+' ' : ''}[Recovered TAB ${section.originalPosition}].pdf`,
     description:row?.description || `Existing TAB ${section.originalPosition} content`, date:date || 'REVIEW',
     documentId:section.documentId, tabFilename:'', recovered:true};
@@ -56,9 +51,15 @@ export function proposeChronologicalInsert(base, operations) {
   const items=[...base,...operations.map(o=>({kind:'new',operation:o,description:o.description,change:'insert'}))];
   const manifest=createInsertRevision(items,base.map(b=>b.record));
   const records=manifest.sections;
-  if(records.some(r=>/^REVIEW/i.test(r.status))) throw new Error('Resolve all filename/date/duplicate review statuses before chronological insertion.');
+  const blockers=records.flatMap((r,i)=>{
+    if(!/^REVIEW/i.test(r.status))return [];
+    const item=items[i];
+    const label=item.kind==='existing'?`Original TAB ${item.originalPosition} — ${r.description}`:`New PDF ${item.operation.file.name}`;
+    return [`${label}: ${r.status.replace(/^REVIEW:\s*/i,'')}`];
+  });
+  if(blockers.length) throw new Error(`Chronological sorting blocked — ${blockers.length} record(s) with review statuses. Correct their metadata or enter a valid sort-date override where applicable. Positions unchanged.\n${blockers.join('\n')}`);
   const cmp=(a,b)=>a.sortAnchor-b.sortAnchor||a.tiePriority-b.tiePriority;
-  for(let i=1;i<base.length;i++) if(cmp(records[i-1],records[i])>0) throw new Error('Existing binder is not in chronological order. Use manual positions to preserve its arrangement.');
+  for(let i=1;i<base.length;i++) if(cmp(records[i-1],records[i])>0) throw new Error(`Existing binder is not in chronological order: original TAB ${base[i-1].originalPosition} (${records[i-1].description}, ${records[i-1].date}) precedes TAB ${base[i].originalPosition} (${records[i].description}, ${records[i].date}). Use manual positions to preserve its arrangement. Positions unchanged.`);
   const ordered=items.map((item,i)=>({item,record:records[i],index:i})).sort((a,b)=>cmp(a.record,b.record)||a.index-b.index);
   return ordered.flatMap((x,i)=>x.item.kind==='new'?[{id:x.item.operation.id,position:i+1}]:[]);
 }

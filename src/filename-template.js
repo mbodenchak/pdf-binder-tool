@@ -12,10 +12,12 @@ export function filenameDatePrefix(value) {
   if (!raw) return '';
   const normalized = raw.replace(/[\u2010-\u2015\u2212]/g, '-');
   const already = parsePrepFilename(`${normalized} Record.pdf`);
-  if (already.type !== 'Review' && already.prefix === normalized) return already.type === 'Undated' ? '[undated]' : already.prefix;
+  // Accepted input prefixes may not be canonical (e.g. 26.4.8 or 2026-2027).
+  // Convert their display date back to the standardized prefix below.
+  const display = already.type !== 'Review' && already.prefix === normalized ? already.display : normalized;
   // Legacy MM-DD-YYYY strings are unambiguous with the four-digit year last.
   const legacy = normalized.match(/^(\d{1,2})[-.](\d{1,2})[-.](\d{4})$/);
-  const key = indexDateKey(legacy ? `${legacy[1]}/${legacy[2]}/${legacy[3]}` : normalized);
+  const key = indexDateKey(legacy ? `${legacy[1]}/${legacy[2]}/${legacy[3]}` : display);
   if (!key) return null;
   if (key === 'undated') return '[undated]';
   const [kind, parts] = key.split(':');
@@ -45,4 +47,59 @@ export function renderFilenameTemplateRaw(template, context) {
   rendered = rendered.replace(/\s+/g, ' ').trim();
   if (!rendered.toLowerCase().endsWith('.pdf')) rendered += '.pdf';
   return rendered;
+}
+
+export const SAFE_FILENAME_MAX_LENGTH = 120;
+export const WINDOWS_RESERVED_BASENAMES = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+export const RECORD_FILENAME_TEMPLATE = '{date} {description}.pdf';
+
+export function sanitizePdfFilename(value, maxLength = SAFE_FILENAME_MAX_LENGTH) {
+  let raw = String(value || 'section.pdf').normalize('NFC');
+  raw = raw.replace(/\.pdf$/i, '');
+
+  let base = raw
+    .replace(/(\d):(?=\d)/g, '$1-')
+    .replace(/(\d)\/(?=\d)/g, '$1-')
+    .replace(/[:/\\]/g, ' - ')
+    .replace(/[<>|*\x00-\x1F]/g, '-')
+    .replace(/["?]/g, '')
+    .replace(/-{2,}/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+-\s+/g, ' - ')
+    .trim()
+    .replace(/[. -]+$/g, '');
+
+  if (!base || base === '.' || base === '..') base = 'section';
+  if (WINDOWS_RESERVED_BASENAMES.test(base)) base = `_${base}`;
+
+  const extension = '.pdf';
+  const maxBaseLength = Math.max(1, maxLength - extension.length);
+  if ([...base].length > maxBaseLength) {
+    const chars = [...base].slice(0, maxBaseLength).join('');
+    const lastSpace = chars.lastIndexOf(' ');
+    base = lastSpace >= Math.floor(maxBaseLength * 0.72) ? chars.slice(0, lastSpace) : chars;
+    base = base.trim().replace(/[. -]+$/g, '');
+  }
+
+  if (!base) base = 'section';
+  if (WINDOWS_RESERVED_BASENAMES.test(base)) base = `_${base}`;
+  return `${base}${extension}`;
+}
+
+// Encode index punctuation reversibly before applying the ordinary safety rules.
+// Keep this scoped to extracted records, not binder or volume output names.
+export function sanitizeRecordFilename(value, maxLength = SAFE_FILENAME_MAX_LENGTH) {
+  return sanitizePdfFilename(String(value ?? '').replace(/\//g, '_').replace(/:/g, '^'), maxLength);
+}
+
+export function renderRecordFilename(template, context) {
+  return sanitizeRecordFilename(renderFilenameTemplateRaw(template, context));
+}
+
+// An index-derived placeholder is not an original source filename. Let the
+// template generate it, and keep subsequent metadata edits live.
+export function splitRecoveryFilenameFields(record) {
+  return record.recovered || !record.filename
+    ? {filename: undefined, filenameLocked: false}
+    : {filename: record.filename, filenameLocked: true};
 }

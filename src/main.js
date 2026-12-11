@@ -1,5 +1,5 @@
 import './styles.css';
-import { filenameDatePrefix, renderFilenameTemplateRaw } from './filename-template.js';
+import { filenameDatePrefix, renderFilenameTemplateRaw, sanitizePdfFilename, sanitizeRecordFilename, renderRecordFilename, splitRecoveryFilenameFields, RECORD_FILENAME_TEMPLATE, SAFE_FILENAME_MAX_LENGTH, WINDOWS_RESERVED_BASENAMES } from './filename-template.js';
 import {initPrepareWorkspace} from './prepare-workspace.js';
 import {physicalTabNumbers, mapVolumeRows, recoverPartitionRecords, createPartitionManifest, checkVolumeIndex, partitionRecords} from './split-manifest.js';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -113,6 +113,7 @@ const els = {
   insertPrepIssues: document.querySelector('#insert-prep-issues'),
   allowInsertMismatch: document.querySelector('#allow-insert-mismatch'),
   chronologicalInsert: document.querySelector('#chronological-insert'),
+  chronologicalInsertStatus: document.querySelector('#chronological-insert-status'),
   insertPackage: document.querySelector('#insert-package'),
   insertBinder: document.querySelector('#insert-binder'),
   insertFiles: document.querySelector('#insert-files'),
@@ -1259,8 +1260,6 @@ function validateManualActiveLinks(mode, finalCount) {
   return { canRefresh: true, reason: '', manual: true, linkCount: links.length };
 }
 
-const SAFE_FILENAME_MAX_LENGTH = 120;
-const WINDOWS_RESERVED_BASENAMES = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
 
 function openBulkPasteDialog() {
   const sections = getSections();
@@ -1595,7 +1594,7 @@ function renderBulkPastePreview() {
 
 function previewFilenameForPastedRow(row, section) {
   if (!els.bulkRegenerateFilenames.checked) {
-    const safe = sanitizePdfFilename(section.filename);
+    const safe = splitFilename(section);
     return { safe, adjusted: safe !== section.filename, reasons: filenameAdjustmentReasons(section.filename, safe) };
   }
 
@@ -1609,7 +1608,7 @@ function previewFilenameForPastedRow(row, section) {
     original: stripExtension(splitState.file?.name || 'Source'),
   };
   const raw = renderFilenameTemplateRaw(els.filenameTemplate.value, context);
-  const safe = sanitizePdfFilename(raw);
+  const safe = sanitizeRecordFilename(raw);
   return { safe, adjusted: safe !== raw, reasons: filenameAdjustmentReasons(raw, safe) };
 }
 
@@ -2279,7 +2278,7 @@ function splitFilename(section){
   // Safe original filenames need no normalization; exact matching depends on this.
   const stem=name.replace(/\.pdf$/i,'');
   if(/\.pdf$/i.test(name)&&name.length<=255&&!/[<>:"/\\|?*\x00-\x1f]/.test(name)&&!/[. ]$/.test(stem)&&!WINDOWS_RESERVED_BASENAMES.test(stem.split('.')[0])&&stem.trim())return name;
-  return sanitizePdfFilename(name);
+  return sanitizeRecordFilename(name);
 }
 function validateSections(sections) {
   const byKey = new Map(sections.map((section) => [section.key, { errors: [], warnings: [] }]));
@@ -2397,7 +2396,7 @@ function updateCurrentSectionField(field, value, lockFilename = false) {
 }
 
 function renderFilenameTemplate(template, context) {
-  return sanitizePdfFilename(renderFilenameTemplateRaw(template, context));
+  return renderRecordFilename(template, context);
 }
 
 
@@ -2423,12 +2422,14 @@ async function recoverSplitMetadata(file){
     if(recovered.hard.length)throw new Error(recovered.hard.join(' '));
     if(!imported&&!rows.length)throw new Error('No numbered index rows detected. Enter metadata manually or import a prepIndex.');
     if(recovered.issues.length&&!window.confirm(recovered.issues.map(i=>i.actual).join('\n')+'\n\nApply recovered metadata for review?'))return;
+    const useRecordTemplate=recovered.records.some(r=>!splitRecoveryFilenameFields(r).filenameLocked);
+    if(useRecordTemplate) els.filenameTemplate.value=RECORD_FILENAME_TEMPLATE;
     recovered.records.forEach((r,i)=>{
       const meta=getOrCreateSectionMeta(sections[i].key);
-      Object.assign(meta,{label:`TAB ${r.originalTabNumber}`,description:r.description,date:r.date==='REVIEW'?'':r.date,filename:r.filename,filenameLocked:true});
+      Object.assign(meta,{label:`TAB ${r.originalTabNumber}`,description:r.description,date:r.date==='REVIEW'?'':r.date,...splitRecoveryFilenameFields(r)});
     });
     splitState.recovery={signature,records:recovered.records,imported:imported?.sections||[],issues:recovered.issues,source:file?.name||'Original PDF index'};
-    setSplitStatus(`Recovered ${recovered.records.length} records (${recovered.matched} from prepIndex). Review filenames, descriptions and dates before splitting.`,'success');
+    setSplitStatus(`Recovered ${recovered.records.length} records (${recovered.matched} from prepIndex). ${useRecordTemplate?'Generated date-prefixed filenames from recovered metadata. ':''}Review filenames, descriptions and dates before splitting.`,'success');
   }catch(e){setSplitStatus(`Could not recover metadata: ${friendlyError(e)}`,'error');}
   finally{splitState.recoveryBusy=false;rebuildManifest();}
 }
@@ -4807,14 +4808,25 @@ function getInsertPreparation(plan) {
   issues.push(...mismatches);
   return {source,issues,manifest,indexPresent,indexChecked,indexMatches:indexChecked?mismatches.length===0:null};
 }
+function setChronologicalInsertStatus(message='', type='') {
+  els.chronologicalInsertStatus.textContent=message;
+  els.chronologicalInsertStatus.className=`chronological-status ${type}`.trim();
+  els.chronologicalInsertStatus.hidden=!message;
+}
 function applyChronologicalInsert() {
   try {
     const source=getInsertSourceCheck(); if(source.hard.length)throw new Error(source.hard[0]);
     const proposed=proposeChronologicalInsert(getInsertBaseItems(),insertState.operations);
     proposed.forEach(p=>{insertState.operations.find(o=>o.id===p.id).position=p.position;});
     els.allowInsertMismatch.checked=false;renderInsertWorkspace();
-    setInsertStatus('Chronological positions proposed. Review the final order, export the draft prepIndex and replace the index PDF as needed.','success');
-  } catch(error){setInsertStatus(friendlyError(error),'error');}
+    const message=`Chronological positions proposed for ${proposed.length} new PDF(s). Review the final order before building.`;
+    setChronologicalInsertStatus(message,'success');
+    setInsertStatus(message+' Export the draft prepIndex and replace the index PDF as needed.','success');
+  } catch(error){
+    const message=friendlyError(error);
+    setChronologicalInsertStatus(message,'error');
+    setInsertStatus(message.split('\n')[0],'error');
+  }
 }
 function exportInsertPrepDraft() {
   try {
@@ -4827,11 +4839,13 @@ function exportInsertPrepDraft() {
   }catch(error){setInsertStatus(`Could not export prepIndex: ${friendlyError(error)}`,'error');}
 }
 function renderInsertPreparation(plan,prep) {
+  setChronologicalInsertStatus();
   const loaded=!!insertState.sourceSections.length&&!insertState.analyzing&&!insertState.error;
   els.insertPrepIndex.disabled=!loaded||insertState.prepLoading||insertState.building;
   els.clearInsertPrep.disabled=(!insertState.prepIndex&&!insertState.prepError&&!insertState.prepLoading)||insertState.building;
   els.exportInsertPrep.disabled=!loaded||!prep.manifest||!insertState.operations.length||insertState.building;
   els.chronologicalInsert.disabled=!loaded||!!prep.source.hard.length||!insertState.operations.length||insertState.building;
+  if(loaded && insertState.operations.length && prep.source.hard.length) setChronologicalInsertStatus(`Chronological sorting unavailable. ${prep.source.hard.join("\n")}`,'error');
   const sig=JSON.stringify([prep.source.hard,prep.issues,plan.items.map(i=>i.kind==='existing'?[i.record.filename,i.record.description,i.record.date,i.record.documentId]:[i.operation.id,i.operation.position,i.operation.action,i.operation.description,i.operation.date,i.operation.manualSort]),insertState.replacementIndexFile?.name,insertState.replacementIndexFile?.lastModified]);
   if(sig!==insertState.issueSignature){els.allowInsertMismatch.checked=false;insertState.issueSignature=sig;}
   els.allowInsertMismatch.disabled=!loaded||!prep.issues.length||!!prep.source.hard.length||insertState.building;
@@ -7221,38 +7235,6 @@ function humanizeFilename(filename) {
     .trim();
 }
 
-function sanitizePdfFilename(value, maxLength = SAFE_FILENAME_MAX_LENGTH) {
-  let raw = String(value || 'section.pdf').normalize('NFC');
-  raw = raw.replace(/\.pdf$/i, '');
-
-  let base = raw
-    .replace(/(\d):(?=\d)/g, '$1-')
-    .replace(/(\d)\/(?=\d)/g, '$1-')
-    .replace(/[:/\\]/g, ' - ')
-    .replace(/[<>|*\x00-\x1F]/g, '-')
-    .replace(/["?]/g, '')
-    .replace(/-{2,}/g, '-')
-    .replace(/\s+/g, ' ')
-    .replace(/\s+-\s+/g, ' - ')
-    .trim()
-    .replace(/[. -]+$/g, '');
-
-  if (!base || base === '.' || base === '..') base = 'section';
-  if (WINDOWS_RESERVED_BASENAMES.test(base)) base = `_${base}`;
-
-  const extension = '.pdf';
-  const maxBaseLength = Math.max(1, maxLength - extension.length);
-  if ([...base].length > maxBaseLength) {
-    const chars = [...base].slice(0, maxBaseLength).join('');
-    const lastSpace = chars.lastIndexOf(' ');
-    base = lastSpace >= Math.floor(maxBaseLength * 0.72) ? chars.slice(0, lastSpace) : chars;
-    base = base.trim().replace(/[. -]+$/g, '');
-  }
-
-  if (!base) base = 'section';
-  if (WINDOWS_RESERVED_BASENAMES.test(base)) base = `_${base}`;
-  return `${base}${extension}`;
-}
 
 function stripExtension(filename) {
   return String(filename || '').replace(/\.[^.]+$/, '');

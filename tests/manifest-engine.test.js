@@ -48,3 +48,15 @@ test('calendar-year prefix has a distinct chronological slot and survives workbo
   const w=buildPrepWorkbook(fake,m);assert.equal(w.Sheets.Prep.E8.v,'Year');assert.match(w.Sheets.Prep.E8.f,/"Year"/);assert.match(w.Sheets.Prep.M8.f,/-0\.375/);assert.equal(readPrepWorkbook(fake,w).sections[3].date,'2026');
   w.Sheets['Binder Manifest'].D6.v=2026;w.Sheets.Prep.F8.v=2026;assert.equal(readPrepWorkbook(fake,w).sections[3].date,'2026');
 });
+
+test('flexible filename prefixes preserve exact names, normalized metadata and workbook caches',()=>{
+  const cases=[['26.4.08','Exact','04/08/2026','26.04.08'],['26.4.8','Exact','04/08/2026','26.04.08'],['26.04.8','Exact','04/08/2026','26.04.08'],['26.4','Month','04/2026','26.04'],['2026-2027','School Year','2026-2027','26-27'],['2099-2100','School Year','2099-2100','99-00'],['24.2.29','Exact','02/29/2024','24.02.29']];
+  const names=cases.map(([prefix],i)=>`${prefix} Record ${i}.pdf`);
+  const manifest=createBinderManifest(names.map(filename=>({filename})));
+  const w=buildPrepWorkbook(fake,manifest);const imported=readPrepWorkbook(fake,w).sections;
+  cases.forEach(([prefix,type,display,canonical],i)=>{
+    const p=parsePrepFilename(names[i]);assert.equal(p.type,type);assert.equal(p.display,display);assert.equal(p.prefix,prefix);assert.equal(p.description,`Record ${i}`);assert.equal(p.anchor,parsePrepFilename(`${canonical} Test.pdf`).anchor);
+    assert.equal(w.Sheets.Prep[`K${i+5}`].v,prefix);assert.equal(w.Sheets.Prep[`E${i+5}`].v,type);assert.equal(w.Sheets.Prep[`L${i+5}`].v,display);assert.equal(w.Sheets.Prep[`M${i+5}`].v,p.anchor);assert.equal(imported[i].filename,names[i]);assert.equal(imported[i].date,display);assert.equal(imported[i].status,'OK');
+  });
+  for(const prefix of ['26.0.8','26.13.8','26.4.31','25.2.29','26.4.0','26.004.8','26.4.008','26.4e0.8','26.4.8.1','26.13','2026-2028','2026-2025','2026-27','1999-2000','2100-2101'])assert.equal(parsePrepFilename(`${prefix} Test.pdf`).type,'Review',prefix);
+});

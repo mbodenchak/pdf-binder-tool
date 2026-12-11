@@ -24,14 +24,16 @@ export function parsePrepFilename(filename) {
   let type = 'Review', display = 'REVIEW', anchor = serial(9998,12,31), m;
   if (prefix.toLowerCase()==='[undated]') {
     type='Undated'; display='Undated'; anchor=serial(9999,12,31);
-  } else if ((m=prefix.match(/^(\d{2})\.(\d{2})\.(\d{2})$/)) && validDate(2000+ +m[1],+m[2],+m[3])) {
+  } else if ((m=prefix.match(/^(\d{2})\.(\d{1,2})\.(\d{1,2})$/)) && validDate(2000+ +m[1],+m[2],+m[3])) {
     type='Exact'; anchor=serial(2000+ +m[1],+m[2],+m[3]); display=dateText(anchor);
   } else if (isCalendarYear(prefix)) {
     type='Year'; display=prefix; anchor=serial(+prefix,1,1)-0.375;
-  } else if ((m=prefix.match(/^(\d{2})\.(\d{2})$/)) && +m[2]>=1 && +m[2]<=12) {
-    type='Month'; anchor=serial(2000+ +m[1],+m[2],1)-0.25; display=`${m[2]}/${2000+ +m[1]}`;
+  } else if ((m=prefix.match(/^(\d{2})\.(\d{1,2})$/)) && +m[2]>=1 && +m[2]<=12) {
+    type='Month'; anchor=serial(2000+ +m[1],+m[2],1)-0.25; display=`${pad(+m[2])}/${2000+ +m[1]}`;
   } else if ((m=prefix.match(/^(\d{2})-(\d{2})$/)) && (+m[1]+1)%100===+m[2]) {
     type='School Year'; anchor=serial(2000+ +m[1],12,31)+0.5; display=`${2000+ +m[1]}-${2001+ +m[1]}`;
+  } else if ((m=prefix.match(/^(20\d{2})-(\d{4})$/)) && +m[2]===+m[1]+1) {
+    type='School Year'; anchor=serial(+m[1],12,31)+0.5; display=`${m[1]}-${m[2]}`;
   }
   // A malformed but recognizable date prefix is not stripped until explicitly corrected.
   const description=(type==='Review'?stem:stem.slice(prefix.length)).trim().replace(/\^/g,':').replace(/_/g,'/').replace(/\s+/g,' ');
@@ -152,7 +154,36 @@ export function createBinderManifest(entries,previous=[],options={}) {
   return {schema:'pdf-binder-tool/binder-manifest-v3',createdAt:at,operation:options.operation||'Build',state:options.state||'draft',source:options.source||'',binderFilename:options.binderFilename||'',validation:options.validation||{},sections,changes};
 }
 
-const v2Formulas = {"B": "IF(A5=\"\",\"\",TRIM(RIGHT(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(A5,CHAR(34),\"\"),\"/\",\"\\\"),\"\\\",REPT(\" \",512)),512)))", "C": "IF(B5=\"\",\"\",SUBSTITUTE(SUBSTITUTE(IF(E5=\"Review\",IF(LOWER(RIGHT(B5,4))=\".pdf\",LEFT(B5,LEN(B5)-4),B5),TRIM(MID(IF(LOWER(RIGHT(B5,4))=\".pdf\",LEFT(B5,LEN(B5)-4),B5),FIND(\" \",IF(LOWER(RIGHT(B5,4))=\".pdf\",LEFT(B5,LEN(B5)-4),B5)&\" \")+1,999))),\"^\",\":\"),\"_\",\"/\"))", "D": "IF(C5=\"\",\"\",IF(LEFT(C5,8)=\"IEP NOM \",\"IEP NOM\",IF(LEFT(C5,4)=\"IEP \",\"IEP\",IF(LEFT(C5,3)=\"AP \",\"AP\",IF(LEFT(C5,6)=\"Email \",\"Email\",\"Other\")))))", "E": "IF(B5=\"\",\"\",IF(LOWER(K5)=\"[undated]\",\"Undated\",IF(IFERROR(AND(LEN(K5)=4,VALUE(K5)>=1901,VALUE(K5)<=2099,TEXT(VALUE(K5),\"0000\")=K5),FALSE),\"Year\",IF(IFERROR(AND(LEN(K5)=8,MID(K5,3,1)=\".\",MID(K5,6,1)=\".\",VALUE(LEFT(K5,2))>=0,VALUE(MID(K5,4,2))>=1,VALUE(MID(K5,4,2))<=12,VALUE(RIGHT(K5,2))>=1,VALUE(RIGHT(K5,2))<=31,MONTH(DATE(2000+VALUE(LEFT(K5,2)),VALUE(MID(K5,4,2)),VALUE(RIGHT(K5,2))))=VALUE(MID(K5,4,2)),DAY(DATE(2000+VALUE(LEFT(K5,2)),VALUE(MID(K5,4,2)),VALUE(RIGHT(K5,2))))=VALUE(RIGHT(K5,2))),FALSE),\"Exact\",IF(IFERROR(AND(LEN(K5)=5,MID(K5,3,1)=\".\",VALUE(LEFT(K5,2))>=0,VALUE(RIGHT(K5,2))>=1,VALUE(RIGHT(K5,2))<=12),FALSE),\"Month\",IF(IFERROR(AND(LEN(K5)=5,MID(K5,3,1)=\"-\",VALUE(LEFT(K5,2))>=0,VALUE(RIGHT(K5,2))>=0,MOD(VALUE(LEFT(K5,2))+1,100)=VALUE(RIGHT(K5,2))),FALSE),\"School Year\",\"Review\"))))))", "F": "IF(B5=\"\",\"\",IF(G5<>\"\",G5,IF(AND(E5=\"Review\",H5<>\"\"),TEXT(H5,\"mm/dd/yyyy\"),L5)))", "J": "IF(B5=\"\",\"\",IF(COUNTIF($B$5:$B$504,B5)>1,\"REVIEW: DUPLICATE FILENAME\",IF(AND(E5=\"Review\",H5=\"\"),\"REVIEW: DATE PREFIX\",IF(AND(E5=\"Review\",H5<>\"\"),\"OVERRIDE DATE\",\"OK\"))))", "K": "IF(B5=\"\",\"\",LEFT(IF(LOWER(RIGHT(B5,4))=\".pdf\",LEFT(B5,LEN(B5)-4),B5),FIND(\" \",IF(LOWER(RIGHT(B5,4))=\".pdf\",LEFT(B5,LEN(B5)-4),B5)&\" \")-1))", "L": "IF(B5=\"\",\"\",IF(E5=\"Year\",K5,IF(E5=\"Exact\",TEXT(DATE(2000+VALUE(LEFT(K5,2)),VALUE(MID(K5,4,2)),VALUE(RIGHT(K5,2))),\"mm/dd/yyyy\"),IF(E5=\"Month\",TEXT(DATE(2000+VALUE(LEFT(K5,2)),VALUE(RIGHT(K5,2)),1),\"mm/yyyy\"),IF(E5=\"School Year\",TEXT(2000+VALUE(LEFT(K5,2)),\"0000\")&\"-\"&TEXT(2000+VALUE(RIGHT(K5,2)),\"0000\"),IF(E5=\"Undated\",\"Undated\",\"REVIEW\"))))))", "M": "IF(B5=\"\",\"\",IF(E5=\"Year\",DATE(VALUE(K5),1,1)-0.375,IF(E5=\"Exact\",DATE(2000+VALUE(LEFT(K5,2)),VALUE(MID(K5,4,2)),VALUE(RIGHT(K5,2))),IF(E5=\"Month\",DATE(2000+VALUE(LEFT(K5,2)),VALUE(RIGHT(K5,2)),1)-0.25,IF(E5=\"School Year\",DATE(2000+VALUE(LEFT(K5,2)),12,31)+0.5,IF(E5=\"Undated\",DATE(9999,12,31),DATE(9998,12,31)))))))", "N": "IF(B5=\"\",\"\",IF(H5<>\"\",H5,M5))", "O": "IF(B5=\"\",\"\",IF(D5=\"IEP\",90,0))", "P": "IF(B5=\"\",\"\",IF(I5<>\"\",I5,O5))", "Q": "IF(B5=\"\",\"\",N5+(P5/100000)+(ROW()/100000000))", "R": "IF(B5=\"\",\"\",SUMPRODUCT(--($B$5:$B$504<>\"\"),--($Q$5:$Q$504<Q5))+1)", "S": "IF(B5=\"\",\"\",ROW()-4)"};
+// Keep the filename token untouched in K (the description uses its length).
+// Excel uses the same strict calendar checks and flexible month/day widths as JS.
+export function prepDateFormulas(row) {
+  const b=`B${row}`, k=`K${row}`, e=`E${row}`;
+  const y=`VALUE(LEFT(${k},2))`, year=`(2000+${y})`;
+  const secondDot=`FIND(".",${k},4)`;
+  const monthExact=`VALUE(MID(${k},4,${secondDot}-4))`;
+  const day=`VALUE(MID(${k},${secondDot}+1,99))`;
+  const monthOnly=`VALUE(MID(${k},4,99))`;
+  const shortYear=`TEXT(${y},"00")`;
+  const fmt=(x,f)=>`TEXT(${x},"${f}")`;
+  const eq=(a,b)=>`${a}=${b}`;
+  const date=(y,m,d)=>`DATE(${y},${m},${d})`;
+  const exactDate=date(year,monthExact,day);
+  const exactTexts=['0','00'].flatMap(mf=>['0','00'].map(df=>eq(k,`${shortYear}&"."&${fmt(monthExact,mf)}&"."&${fmt(day,df)}`)));
+  const exact=`IFERROR(AND(OR(${exactTexts.join(',')}),MONTH(${exactDate})=${monthExact},DAY(${exactDate})=${day},YEAR(${exactDate})=${year}),FALSE)`;
+  const month=`IFERROR(AND(OR(${eq(k,`${shortYear}&"."&${fmt(monthOnly,'0')}`)},${eq(k,`${shortYear}&"."&${fmt(monthOnly,'00')}`)}),${monthOnly}>=1,${monthOnly}<=12),FALSE)`;
+  const calendarYear=`IFERROR(AND(LEN(${k})=4,VALUE(${k})>=1901,VALUE(${k})<=2099,${fmt(`VALUE(${k})`,'0000')}=${k}),FALSE)`;
+  const fullYear=`VALUE(LEFT(${k},4))`;
+  const shortRange=`IFERROR(AND(LEN(${k})=5,${k}=${shortYear}&"-"&${fmt(`MOD(${y}+1,100)`,'00')}),FALSE)`;
+  const fullRange=`IFERROR(AND(LEN(${k})=9,${fullYear}>=2000,${fullYear}<=2099,${k}=${fmt(fullYear,'0000')}&"-"&${fmt(`${fullYear}+1`,'0000')}),FALSE)`;
+  const rangeYear=`IF(LEN(${k})=9,${fullYear},${year})`;
+  const choice=(cases,fallback)=>cases.reduceRight((next,[condition,value])=>`IF(${condition},${value},${next})`,fallback);
+  const wrap=value=>`IF(${b}="","",${value})`;
+  return {
+    E:wrap(choice([[`LOWER(${k})="[undated]"`,'"Undated"'],[calendarYear,'"Year"'],[exact,'"Exact"'],[month,'"Month"'],[`OR(${shortRange},${fullRange})`,'"School Year"']],'"Review"')),
+    L:wrap(choice([[`${e}="Year"`,k],[`${e}="Exact"`,fmt(exactDate,'mm/dd/yyyy')],[`${e}="Month"`,fmt(date(year,monthOnly,1),'mm/yyyy')],[`${e}="School Year"`,`${fmt(rangeYear,'0000')}&"-"&${fmt(`${rangeYear}+1`,'0000')}`],[`${e}="Undated"`,'"Undated"']],'"REVIEW"')),
+    M:wrap(choice([[`${e}="Year"`,`DATE(VALUE(${k}),1,1)-0.375`],[`${e}="Exact"`,exactDate],[`${e}="Month"`,`${date(year,monthOnly,1)}-0.25`],[`${e}="School Year"`,`${date(rangeYear,12,31)}+0.5`],[`${e}="Undated"`,'DATE(9999,12,31)']],'DATE(9998,12,31)')),
+  };
+}
 // Write calculated caches as well as ordinary Excel formulas, for immediate reimport.
 export function buildPrepWorkbook(XLSX,manifest) {
   const wb=XLSX.utils.book_new(), records=manifest.sections, n=records.length, capacity=Math.max(500,n+100), last=capacity+4;
@@ -166,7 +197,6 @@ export function buildPrepWorkbook(XLSX,manifest) {
   const hasPartition=records.some(r=>partitionFields.some(([,k])=>nonblank(r[k])));
   const colName=n=>{let s='';for(;n>=0;n=Math.floor(n/26)-1)s=String.fromCharCode(65+n%26)+s;return s;};
   const put=(sheet,addr,v,f,z)=>{if(!f&&!nonblank(v))return;sheet[addr]={t:typeof v==='number'?'n':'s',v:v??'',...(f?{f}:{}),...(z?{z}:{})};};
-  const formula=(col,row)=>v2Formulas[col].replace(/\$504/g,`$${last}`).replace(/(?<!\$)([A-Z]+)5\b/g,`$1${row}`);
   for(let i=0;i<capacity;i++) {
     const r=i+5,a=records[i],val=(col,v,f,z)=>put(prep,`${col}${r}`,a?v:'',f,z);
     if(a&&hasPartition){partitionFields.forEach(([,k],j)=>put(prep,`${colName(25+j)}${r}`,a[k]??''));put(prep,`${colName(25+partitionFields.length)}${r}`,a.tabFilename);}
@@ -175,14 +205,15 @@ export function buildPrepWorkbook(XLSX,manifest) {
     val('B',a?.filename,`IF(X${r}="","",IFERROR(MID(X${r},FIND(CHAR(1),SUBSTITUTE(X${r},CHAR(92),CHAR(1),LEN(X${r})-LEN(SUBSTITUTE(X${r},CHAR(92),""))))+1,LEN(X${r})),X${r}))`);
     val('Y',a?.filename.replace(/\.pdf$/i,''),`IF(B${r}="","",IF(LOWER(RIGHT(B${r},4))=".pdf",LEFT(B${r},LEN(B${r})-4),B${r}))`);
     val('K',a?.prefix,`IF(B${r}="","",LEFT(Y${r},FIND(" ",Y${r}&" ")-1))`);
-    val('E',a?.dateType,formula('E',r));
+    const dateFormulas=prepDateFormulas(r);
+    val('E',a?.dateType,dateFormulas.E);
     val('C',a?.description,`IF(B${r}="","",IF(V${r}<>"",V${r},SUBSTITUTE(SUBSTITUTE(TRIM(IF(E${r}="Review",Y${r},MID(Y${r},LEN(K${r})+1,32767))),"^",":"),"_","/")))`);
     val('D',a?.documentType,`IF(C${r}="","",IF(OR(C${r}="IEP NOM",LEFT(C${r},8)="IEP NOM "),"IEP NOM",IF(OR(C${r}="IEP",LEFT(C${r},4)="IEP "),"IEP",IF(OR(C${r}="AP",LEFT(C${r},3)="AP "),"AP",IF(OR(C${r}="Email",LEFT(C${r},6)="Email "),"Email","Other")))))`);
-    val('L',a?.autoDisplay,formula('L',r).replace(`2000+VALUE(RIGHT(K${r},2))`,`2001+VALUE(LEFT(K${r},2))`));
-    val('M',a?.autoAnchor,formula('M',r).replace('-0.5','-0.25'),'0.00');
+    val('L',a?.autoDisplay,dateFormulas.L);
+    val('M',a?.autoAnchor,dateFormulas.M,'0.00');
     val('F',a?.date,`IF(B${r}="","",IF(G${r}<>"",IF(ISNUMBER(G${r}),IF(AND(G${r}>=1901,G${r}<=2099,G${r}=INT(G${r})),TEXT(G${r},"0"),TEXT(G${r},"mm/dd/yyyy")),G${r}),IF(AND(E${r}="Review",ISNUMBER(H${r})),TEXT(H${r},"mm/dd/yyyy"),L${r})))`);
     val('N',a?.sortAnchor,`IF(B${r}="","",IF(ISNUMBER(H${r}),H${r},M${r}))`,'0.00');
-    val('O',a?.documentType==='IEP'?90:0,formula('O',r));
+    val('O',a?.documentType==='IEP'?90:0,`IF(B${r}="","",IF(D${r}="IEP",90,0))`);
     val('P',a?.tiePriority,`IF(B${r}="","",IF(ISNUMBER(I${r}),I${r},O${r}))`);
     val('Q',a?.sortAnchor,`IF(B${r}="","",N${r})`,'0.00');
     const active=`($A$5:$A$${last}<>"")`,anchors=`$N$5:$N$${last}`,ties=`$P$5:$P$${last}`;
@@ -223,7 +254,7 @@ export function buildPrepWorkbook(XLSX,manifest) {
   if(hasPartition)man['!cols'].push(...partitionFields.slice(0,-1).map(([h])=>({wch:h.includes('Filename')?48:18})));
   put(idx,'J1','Records');put(idx,'K1','Needs Review');put(idx,'J2',n,`SUMPRODUCT(--(Prep!$A$5:$A$${last}<>""))`);put(idx,'K2',records.filter(a=>/^REVIEW/.test(a.status)).length,`COUNTIF(Prep!$J$5:$J$${last},"REVIEW*")`);
   XLSX.utils.book_append_sheet(wb,idx,'Index Output');XLSX.utils.book_append_sheet(wb,man,'Binder Manifest');
-  const rules=XLSX.utils.aoa_to_sheet([['prepIndex v3 — Rules'],['Input','Behavior'],['A','Paste paths or filenames; exports use filenames only.'],['B3','Final = explicit positions (T). Chronological = rank (R).'],['G:I','Manual display date, real Excel sort date, integer priority -999 to 999.'],['T:V','Final position, persistent document ID, manual description.'],['Dates','yy.mm.dd; yyyy (1901–2099) before January-only and exact January records; yy.mm before day 1; yy-yy between Dec and Jan; [undated] last.'],['IEP rule','IEP / IEP Amendment after other same-day records; IEP NOM separate.'],['Index Output','Copy B:C into Word. Resolve REVIEW statuses first.'],['Reimport','Recalculate and save in Excel after edits. Duplicate names or missing positions are rejected.'],['Capacity',capacity],['Revision state',manifest.state],['Source workbook',manifest.source],['Binder filename',manifest.binderFilename],['Mismatch override',manifest.validation.override?'Yes':'No'],['Audit','Change Log records this operation against imported manifest; not tamper-proof.']]);
+  const rules=XLSX.utils.aoa_to_sheet([['prepIndex v3 — Rules'],['Input','Behavior'],['A','Paste paths or filenames; exports use filenames only.'],['B3','Final = explicit positions (T). Chronological = rank (R).'],['G:I','Manual display date, real Excel sort date, integer priority -999 to 999.'],['T:V','Final position, persistent document ID, manual description.'],['Dates','yy.mm.dd; yyyy (1901–2099) before January-only and exact January records; yy.mm before day 1; yy-yy or yyyy-yyyy (consecutive school years) between Dec and Jan; [undated] last. Month/day may be one or two digits in input filenames.'],['IEP rule','IEP / IEP Amendment after other same-day records; IEP NOM separate.'],['Index Output','Copy B:C into Word. Resolve REVIEW statuses first.'],['Reimport','Recalculate and save in Excel after edits. Duplicate names or missing positions are rejected.'],['Capacity',capacity],['Revision state',manifest.state],['Source workbook',manifest.source],['Binder filename',manifest.binderFilename],['Mismatch override',manifest.validation.override?'Yes':'No'],['Audit','Change Log records this operation against imported manifest; not tamper-proof.']]);
   rules['!cols']=[{wch:28},{wch:100}];XLSX.utils.book_append_sheet(wb,rules,'Rules');
   const log=XLSX.utils.json_to_sheet(manifest.changes,{header:['at','operation','filename','documentId','previousPosition','newPosition','previousDescription','newDescription','previousDate','newDate','previousFilename','previousDocumentId']});log['!cols']=[{wch:26},{wch:20},{wch:50},{wch:39},{wch:18},{wch:18},{wch:45},{wch:45},{wch:16},{wch:16}];XLSX.utils.book_append_sheet(wb,log,'Change Log');
   const validation=XLSX.utils.aoa_to_sheet([['Revision validation'],['State',manifest.state],['Override',manifest.validation.override?'Yes':'No'],['Index verification',manifest.validation.indexPresent?(manifest.validation.indexChecked?(manifest.validation.indexMatches?'Matched':'Mismatch'):'Not reconciled (no completed index check)'):'No index supplied'],['Automatic index links suppressed',manifest.validation.automaticLinksSuppressed?'Yes':'No'],['Check','Position','Expected','Actual'],...(manifest.validation.issues||[]).map(x=>[x.check,x.position,x.expected,x.actual])]);validation['!cols']=[{wch:30},{wch:12},{wch:65},{wch:65}];XLSX.utils.book_append_sheet(wb,validation,'Validation');

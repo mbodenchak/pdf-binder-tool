@@ -644,3 +644,9 @@ button.primary[id$="-download"]::before { mask-image: url("data:image/svg+xml,%3
 .prep-reconcile-panel .manifest-actions { flex: 1 1 420px; align-items: center; }
 .prep-reconcile-panel .manifest-actions .validation-summary { flex: 1 0 100%; text-align: right; }
 @media(max-width:900px){.prep-reconcile-panel .manifest-heading > div:first-child { flex: 0 1 auto; }.prep-reconcile-panel .manifest-actions { flex: 0 1 auto; justify-content: flex-start; }.prep-reconcile-panel .manifest-actions .validation-summary { text-align: left; }}
+
+/* Keep chronological proposal feedback with its triggering control. */
+.chronological-status { margin: 6px 10px; padding: 7px 9px; border-left: 3px solid var(--line); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+.chronological-status[hidden] { display: none; }
+.chronological-status.error { color: var(--danger); background: #fff3f2; border-color: var(--danger); }
+.chronological-status.success { color: var(--success); border-color: var(--success); background: #f3faf5; }

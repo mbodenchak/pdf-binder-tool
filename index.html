@@ -138,7 +138,7 @@
                 <input id="filename-template" type="text" value="{order:02} - {description}.pdf" />
               </label>
               <button id="apply-filename-template" disabled>Apply template to all</button>
-              <span class="template-help">Available: {order}, {order:02}, {label}, {description}, {date}, {startPage}, {endPage}, {original}. {date} uses yy.mm.dd, yy.mm, yy-yy, yyyy or [undated]. Auto filenames are made Windows/macOS-safe and capped at 120 characters.</span>
+              <span class="template-help">Available: {order}, {order:02}, {label}, {description}, {date}, {startPage}, {endPage}, {original}. {date} uses yy.mm.dd, yy.mm, yy-yy, yyyy or [undated]. Recover original index uses {date} {description}.pdf for unknown source filenames. In record filenames, / becomes _ and : becomes ^. Auto filenames are Windows/macOS-safe and capped at 120 characters.</span>
               <span id="manifest-validation-summary" class="validation-summary">No sections yet.</span>
             </div>
 
@@ -389,8 +389,9 @@
                 <h2>Insert operations</h2>
                 <p>For each new PDF, choose its desired position in the <strong>finished</strong> binder. <strong>Replace</strong> keeps the number of positions the same; <strong>Insert &amp; shift</strong> creates a new position and shifts later content down.</p>
               </div>
-              <div class="manifest-actions"><button id="chronological-insert" type="button" disabled>Propose chronological positions</button></div>
+              <div class="manifest-actions"><button id="chronological-insert" type="button" aria-describedby="chronological-insert-status" disabled>Propose chronological positions</button></div>
             </div>
+            <div id="chronological-insert-status" class="chronological-status" role="status" aria-live="polite" hidden></div>
             <div class="table-wrap">
               <table class="insert-operations-table">
                 <thead>
@@ -698,7 +699,7 @@
         </section>
 
       </main>
-      <footer class="app-footer">PDF Binder Tool <span>v0.22.2</span></footer>
+      <footer class="app-footer">PDF Binder Tool <span>v0.22.4</span></footer>
     </div>
 
 
