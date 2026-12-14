@@ -1,4 +1,13 @@
-# PDF Binder Tool — browser-only MVP v0.22.6
+# PDF Binder Tool — browser-only MVP v0.22.7
+
+## v0.22.7 — Atypical index refinements
+
+- Accept explicit 24-hour email timestamps in either index column. Consistent redundant meridiem (such as `13:09 pm`) becomes `1:09pm` with a normalization notice and preserved original index wording/date. Contradictory notation, invalid times, and conflicting timestamps still require review. Bare times after an explicit `@` or `at` are interpreted as 24-hour notation; no timestamp is inferred from a subject line.
+- Recognize punctuation immediately after document-type prefixes (`IEP-`, `IEP NOM-`, `IEP(…`, `AP-`, etc.). IEP NOM remains separate from IEP; matching exported prepIndex classification formulas preserve the IEP-last chronological rule.
+- Split PDF: **Auto filename limit** offers 120 (default), 160, or 200 characters including `.pdf`. Generated names update immediately. Truncation appears next to the output filename and in the revision validation report. The complete description is retained in the workbook; safe locked/manual filenames remain unchanged. Longer names may require short destination paths, especially on Windows.
+- Retain bracketed and multiline descriptions as ordinary metadata. The PDF index extraction geometry is unchanged from v0.22.6.
+- All 76 Node tests pass, including 71 prior tests. A local comparison of an actual two-page index's PDF text coordinates with the source ODT recovered 40/40 rows and all eight email timestamps with no metadata discrepancies under normalization. Synthetic regression fixtures, not user records, are included. Workbook tests cover formulas and cached values; actual Excel recalculation, live PDF.js parsing and end-to-end PDF assembly still require local verification. Dependencies were unavailable in the offline package cache, so run the production build locally.
+- No dependency declaration changes. Preserve your existing `package-lock.json`, `.git`, `.github`, and `.nvmrc`; use Node 22 before installing/building.
 
 ## v0.22.6 — Enhanced index compatibility
 

@@ -10,7 +10,7 @@ export function recoverInsertRecord(section, row) {
   const prefix=filenameDatePrefix(date)||'';
   return {order:section.originalPosition, filename:`${prefix ? prefix+' ' : ''}[Recovered TAB ${section.originalPosition}].pdf`,
     description:row?.description || `Existing TAB ${section.originalPosition} content`, date:date || 'REVIEW',
-    documentId:section.documentId, tabFilename:'', recovered:true,emailTime:row?.emailTime,originalIndexDescription:row?.originalIndexDescription,originalIndexDate:row?.originalIndexDate,metadataIssue:row?.metadataIssue||row?.parseIssue};
+    documentId:section.documentId, tabFilename:'', recovered:true,emailTime:row?.emailTime,normalizationNotice:row?.normalizationNotice,originalIndexDescription:row?.originalIndexDescription,originalIndexDate:row?.originalIndexDate,metadataIssue:row?.metadataIssue||row?.parseIssue};
 }
 
 export function compareInsertIndex(records, rows, descriptionKey, dateKey) {

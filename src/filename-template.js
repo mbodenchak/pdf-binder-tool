@@ -94,8 +94,21 @@ export function sanitizeRecordFilename(value, maxLength = SAFE_FILENAME_MAX_LENG
   return sanitizePdfFilename(String(value ?? '').replace(/\//g, '_').replace(/:/g, '^'), maxLength);
 }
 
-export function renderRecordFilename(template, context) {
-  return sanitizeRecordFilename(renderFilenameTemplateRaw(template, context));
+export const RECORD_FILENAME_LIMITS = [120, 160, 200];
+export function recordFilenameLimit(value) {
+  return RECORD_FILENAME_LIMITS.includes(Number(value)) ? Number(value) : SAFE_FILENAME_MAX_LENGTH;
+}
+export function recordFilenameDetails(raw, maxLength = SAFE_FILENAME_MAX_LENGTH) {
+  const limit=recordFilenameLimit(maxLength);
+  const full=sanitizeRecordFilename(raw,Infinity);
+  const filename=sanitizeRecordFilename(raw,limit);
+  return {filename,limit,truncated:[...full].length>limit,fullLength:[...full].length};
+}
+export function renderRecordFilenameDetails(template,context,maxLength=SAFE_FILENAME_MAX_LENGTH){
+  return recordFilenameDetails(renderFilenameTemplateRaw(template,context),maxLength);
+}
+export function renderRecordFilename(template, context, maxLength = SAFE_FILENAME_MAX_LENGTH) {
+  return renderRecordFilenameDetails(template,context,maxLength).filename;
 }
 
 // An index-derived placeholder is not an original source filename. Let the

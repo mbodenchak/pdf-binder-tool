@@ -137,8 +137,13 @@
                 Filename template
                 <input id="filename-template" type="text" value="{order:02} - {description}.pdf" />
               </label>
+              <label class="template-label filename-limit-label">Auto filename limit
+                <select id="filename-length-limit" title="Maximum generated filename length including .pdf; existing manual filenames stay unchanged.">
+                  <option value="120" selected>120 characters</option><option value="160">160 characters</option><option value="200">200 characters</option>
+                </select>
+              </label>
               <button id="apply-filename-template" disabled>Apply template to all</button>
-              <span class="template-help">Available: {order}, {order:02}, {label}, {description}, {date}, {startPage}, {endPage}, {original}. {date} uses yy.mm.dd, yy.mm, yy-yy, yyyy or [undated]. Recover original index uses {date} {description}.pdf for unknown source filenames. In record filenames, / becomes _ and : becomes ^. Auto filenames are Windows/macOS-safe and capped at 120 characters.</span>
+              <span class="template-help">Available: {order}, {order:02}, {label}, {description}, {date}, {startPage}, {endPage}, {original}. {date} uses yy.mm.dd, yy.mm, yy-yy, yyyy or [undated]. Recover original index uses {date} {description}.pdf for unknown source filenames. In record filenames, / becomes _ and : becomes ^. Generated names use the selected limit, including .pdf; shortened names are flagged. Keep paths short on Windows. Manual filenames are unchanged.</span>
               <span id="manifest-validation-summary" class="validation-summary">No sections yet.</span>
             </div>
 
@@ -703,7 +708,7 @@
         </section>
 
       </main>
-      <footer class="app-footer">PDF Binder Tool <span>v0.22.6</span></footer>
+      <footer class="app-footer">PDF Binder Tool <span>v0.22.7</span></footer>
     </div>
 
 

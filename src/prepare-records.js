@@ -64,7 +64,7 @@ export function assessPreparedRecord(raw){
  const tie=text(r.manualTie).trim();if(tie&&(!/^[+-]?\d+$/.test(tie)||Math.abs(Number(tie))>999))problems.push('Priority must be an integer −999 to 999');
  const effectiveDate=date?.display||text(r.date);
  const seed={filename:r.filename,documentId:r.documentId,manualDisplay:changed?effectiveDate:'',manualSort:override,manualTie:tie?Number(tie):'',filenameProvenance:r.filenameProvenance,originalFilename:r.originalFilename,originalIndexDescription:r.originalIndexDescription,originalIndexDate:r.originalIndexDate};
- const entry={filename:r.filename,documentId:r.documentId,description,date:effectiveDate};
+ const entry={filename:r.filename,documentId:r.documentId,description,date:effectiveDate,originalIndexDescription:r.originalIndexDescription,originalIndexDate:r.originalIndexDate,normalizationNotice:r.normalizationNotice};
  return {problems,seed,entry};
 }
 export function preparedManifest(records,options={}){

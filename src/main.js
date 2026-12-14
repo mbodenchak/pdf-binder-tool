@@ -3,7 +3,7 @@ import {normalizeEmailRecord} from './email-metadata.js';
 import {metadataKeys} from './build-reconciliation.js';
 import './styles.css';
 import { populatedSourceSections, trailingSplitTabCount, capacitySummary, capacityMetadata, appendUnusedTabs } from './tab-capacity.js';
-import { filenameDatePrefix, renderFilenameTemplateRaw, sanitizePdfFilename, sanitizeRecordFilename, renderRecordFilename, splitRecoveryFilenameFields, RECORD_FILENAME_TEMPLATE, SAFE_FILENAME_MAX_LENGTH, WINDOWS_RESERVED_BASENAMES } from './filename-template.js';
+import { filenameDatePrefix, renderFilenameTemplateRaw, sanitizePdfFilename, sanitizeRecordFilename, renderRecordFilenameDetails, recordFilenameDetails, recordFilenameLimit, splitRecoveryFilenameFields, RECORD_FILENAME_TEMPLATE, WINDOWS_RESERVED_BASENAMES } from './filename-template.js';
 import {initPrepareWorkspace} from './prepare-workspace.js';
 import {physicalTabNumbers, mapVolumeRows, recoverPartitionRecords, createPartitionManifest, checkVolumeIndex, partitionRecords} from './split-manifest.js';
 import * as pdfjsLib from 'pdfjs-dist';
@@ -63,6 +63,7 @@ const els = {
   exportManifestCsv: document.querySelector('#export-manifest-csv'),
   exportManifestXlsx: document.querySelector('#export-manifest-xlsx'),
   filenameTemplate: document.querySelector('#filename-template'),
+  filenameLengthLimit: document.querySelector('#filename-length-limit'),
   applyFilenameTemplate: document.querySelector('#apply-filename-template'),
   manifestValidationSummary: document.querySelector('#manifest-validation-summary'),
   pasteIndexNames: document.querySelector('#paste-index-names'),
@@ -397,6 +398,10 @@ els.exportManifestXlsx.addEventListener('click', exportManifestXlsx);
 els.filenameTemplate.addEventListener('input', () => {
   renderManifestTable();
   updateCurrentSectionEditor();
+});
+els.filenameLengthLimit.addEventListener('change', () => {
+  rebuildManifest();
+  if (splitState.bulkPaste?.rows?.length) renderBulkPastePreview();
 });
 els.applyFilenameTemplate.addEventListener('click', () => {
   splitState.sectionMeta.forEach((meta) => {
@@ -1519,6 +1524,7 @@ function normalizePastedCell(value) {
 
 function validateBulkPasteRows(rows, sections) {
   const cleaned = rows.map((row) => ({
+    ...row,
     number: Number(row.number),
     description: normalizePastedCell(row.description),
     date: normalizePastedCell(row.date),
@@ -1590,7 +1596,7 @@ function renderBulkPastePreview() {
     tr.innerHTML = `
       <td>${row.number}</td>
       <td>${escapeHtml(row.description)}</td>
-      <td>${escapeHtml(row.date || '')}</td>
+      <td>${escapeHtml(row.date || '')}${row.normalizationNotice?`<span class="record-filename-warning">${escapeHtml(row.normalizationNotice)}</span>`:''}</td>
       <td class="bulk-filename-cell">${escapeHtml(filenameInfo?.safe || '—')}</td>
       <td><span class="row-status ${statusClass}" title="${escapeAttr(statusTitle)}">${section ? (filenameInfo?.adjusted ? '!' : '✓') : '!'}</span><span class="bulk-status-text">${adjustmentText}</span></td>
     `;
@@ -1614,18 +1620,19 @@ function previewFilenameForPastedRow(row, section) {
     original: stripExtension(splitState.file?.name || 'Source'),
   };
   const raw = renderFilenameTemplateRaw(els.filenameTemplate.value, context);
-  const safe = sanitizeRecordFilename(raw);
-  return { safe, adjusted: safe !== raw, reasons: filenameAdjustmentReasons(raw, safe) };
+  const details = recordFilenameDetails(raw, currentFilenameLimit());
+  const safe = details.filename;
+  return { safe, adjusted: safe !== raw, reasons: filenameAdjustmentReasons(raw, safe, details) };
 }
 
-function filenameAdjustmentReasons(rawValue, safeValue) {
+function filenameAdjustmentReasons(rawValue, safeValue, details = null) {
   const raw = String(rawValue || '');
   const reasons = [];
   if (/[<>:"/\\|?*\x00-\x1F]/.test(raw)) reasons.push('Removed or replaced characters that are unsafe on Windows/macOS.');
   if (/[. ](?:\.pdf)?$/i.test(raw.trimEnd()) || /[. ]$/.test(stripExtension(raw))) reasons.push('Removed a trailing period or space.');
   const rawBase = stripExtension(raw).trim().replace(/[. ]+$/g, '');
   if (WINDOWS_RESERVED_BASENAMES.test(rawBase)) reasons.push('Adjusted a Windows-reserved filename.');
-  if ([...raw].length > SAFE_FILENAME_MAX_LENGTH) reasons.push(`Shortened to the ${SAFE_FILENAME_MAX_LENGTH}-character filename limit used by this app.`);
+  if (details?.truncated) reasons.push(`Shortened from ${details.fullLength} characters to fit the ${details.limit}-character limit. Full description retained in prepIndex.`);
   if (!reasons.length && raw !== safeValue) reasons.push('Normalized the filename for cross-platform compatibility.');
   return reasons;
 }
@@ -1642,6 +1649,9 @@ function applyBulkPasteEntries() {
     const meta = getOrCreateSectionMeta(section.key);
     meta.description = row.description;
     meta.date = row.date;
+    meta.normalizationNotice = row.normalizationNotice;
+    meta.originalIndexDescription = row.originalIndexDescription;
+    meta.originalIndexDate = row.originalIndexDate;
     if (regenerate) {
       delete meta.filename;
       meta.filenameLocked = false;
@@ -2092,9 +2102,8 @@ function getSections() {
       endPage: endIndex + 1,
       original: stripExtension(splitState.file?.name || 'Source'),
     };
-    const filename = existing.filenameLocked
-      ? (existing.filename ?? '')
-      : renderFilenameTemplate(els.filenameTemplate.value, filenameContext);
+    const generated = existing.filenameLocked ? null : renderRecordFilenameDetails(els.filenameTemplate.value, filenameContext, currentFilenameLimit());
+    const filename = generated ? generated.filename : (existing.filename ?? '');
 
     return {
       order,
@@ -2115,6 +2124,9 @@ function getSections() {
       date,
       filename,
       filenameLocked: Boolean(existing.filenameLocked),
+      filenameTruncated: generated?.truncated ?? false,
+      filenameFullLength: generated?.fullLength,
+      normalizationNotice: existing.normalizationNotice,
     };
   });
 }
@@ -2161,6 +2173,7 @@ function updateSectionMeta(key, field, value, lockFilename = false) {
   if (!key) return;
   const meta = getOrCreateSectionMeta(key);
   meta[field] = value;
+  if (field === 'description' || field === 'date') delete meta.normalizationNotice;
   if (field === 'filename' || lockFilename) meta.filenameLocked = true;
 }
 
@@ -2208,8 +2221,8 @@ function renderManifestTable() {
       <td>${section.startPage}–${section.endPage} <span class="muted">(${section.pageCount})</span></td>
       <td><input data-field="label" value="${escapeAttr(section.label)}" /></td>
       <td><input data-field="description" value="${escapeAttr(section.description)}" /></td>
-      <td><input data-field="date" value="${escapeAttr(section.date)}" /></td>
-      <td><input data-field="filename" value="${escapeAttr(section.filename)}" title="${section.filenameLocked ? 'Manual filename' : 'Generated from filename template'}" /></td>
+      <td><input data-field="date" value="${escapeAttr(section.date)}" /><span class="record-filename-warning" data-timestamp-notice ${section.normalizationNotice?'':'hidden'}>${escapeHtml(section.normalizationNotice||'')}</span></td>
+      <td><input data-field="filename" value="${escapeAttr(section.filename)}" title="${section.filenameLocked ? 'Manual filename' : 'Generated from filename template'}" /><span class="record-filename-warning" data-filename-warning ${section.filenameTruncated?'':'hidden'}>${escapeHtml(filenameTruncationMessage(section))}</span></td>
     `;
 
     row.querySelectorAll('input').forEach((input) => {
@@ -2246,6 +2259,10 @@ function refreshManifestValidationRows() {
     const row = [...els.manifestBody.querySelectorAll('tr')].find((candidate) => candidate.dataset.sectionKey === section.key);
     if (!row) return;
     const issues = validation.byKey.get(section.key) || { errors: [], warnings: [] };
+    const timestampNotice = row.querySelector('[data-timestamp-notice]');
+    if (timestampNotice) { timestampNotice.hidden = !section.normalizationNotice; timestampNotice.textContent = section.normalizationNotice || ''; }
+    const filenameWarning = row.querySelector('[data-filename-warning]');
+    if (filenameWarning) { filenameWarning.hidden = !section.filenameTruncated; filenameWarning.textContent = filenameTruncationMessage(section); }
     const status = row.querySelector('.row-status');
     if (!status) return;
     const statusClass = issues.errors.length ? 'error' : issues.warnings.length ? 'warning' : 'ok';
@@ -2285,7 +2302,10 @@ function splitFilename(section){
   // Safe original filenames need no normalization; exact matching depends on this.
   const stem=name.replace(/\.pdf$/i,'');
   if(/\.pdf$/i.test(name)&&name.length<=255&&!/[<>:"/\\|?*\x00-\x1f]/.test(name)&&!/[. ]$/.test(stem)&&!WINDOWS_RESERVED_BASENAMES.test(stem.split('.')[0])&&stem.trim())return name;
-  return sanitizeRecordFilename(name);
+  return sanitizeRecordFilename(name, currentFilenameLimit());
+}
+function filenameTruncationMessage(section) {
+  return section.filenameTruncated ? `Shortened (${section.filenameFullLength} → max ${currentFilenameLimit()} characters). Full description retained.` : '';
 }
 function validateSections(sections) {
   const byKey = new Map(sections.map((section) => [section.key, { errors: [], warnings: [] }]));
@@ -2299,6 +2319,8 @@ function validateSections(sections) {
 
     if (!rawFilename) issues.errors.push('Output filename is blank.');
     if (!description) issues.warnings.push('Description is blank.');
+    if (section.filenameTruncated) issues.warnings.push(filenameTruncationMessage(section));
+    if (section.normalizationNotice) issues.warnings.push(section.normalizationNotice + ' (original notation retained).');
     if(!metadataKeys(section).date && parsePrepFilename(splitFilename(section)).type==='Review')issues.warnings.push('Date metadata requires review in prepIndex.');
     if (!section.filenameLocked && /\{\s*date(?:\s*:[^}]*)?\s*\}/.test(els.filenameTemplate.value) && filenameDatePrefix(normalizeEmailRecord(section).date) === null) issues.warnings.push('Date cannot be converted to the standard filename prefix; review the date or edit the output filename.');
     if (!label) issues.warnings.push('Label is blank.');
@@ -2402,9 +2424,7 @@ function updateCurrentSectionField(field, value, lockFilename = false) {
   }
 }
 
-function renderFilenameTemplate(template, context) {
-  return renderRecordFilename(template, context);
-}
+function currentFilenameLimit() { return recordFilenameLimit(els.filenameLengthLimit.value); }
 
 
 function splitSignature(sections=getSections()){return JSON.stringify([sections.map(s=>[s.key,s.startPage,s.endPage]),[...splitState.tabMarkers].sort((a,b)=>a-b)]);}
@@ -2433,7 +2453,7 @@ async function recoverSplitMetadata(file){
     if(useRecordTemplate) els.filenameTemplate.value=RECORD_FILENAME_TEMPLATE;
     recovered.records.forEach((r,i)=>{
       const meta=getOrCreateSectionMeta(sections[i].key);
-      Object.assign(meta,{label:`TAB ${r.originalTabNumber}`,description:r.description,date:r.date==='REVIEW'?'':r.date,...splitRecoveryFilenameFields(r)});
+      Object.assign(meta,{label:`TAB ${r.originalTabNumber}`,description:r.description,date:r.date==='REVIEW'?'':r.date,normalizationNotice:r.normalizationNotice,...splitRecoveryFilenameFields(r)});
     });
     splitState.recovery={signature,records:recovered.records,imported:imported?.sections||[],issues:recovered.issues,source:file?.name||'Original PDF index'};
     setSplitStatus(`Recovered ${recovered.records.length} records (${recovered.matched} from prepIndex). ${useRecordTemplate?'Generated date-prefixed filenames from recovered metadata. ':''}Review filenames, descriptions and dates before splitting.`,'success');
@@ -2450,9 +2470,10 @@ function splitPrepManifest(state){
     if(meta.identityRange!==range){meta.identityRange=range;meta.documentId=old?.documentId||makeId();}
     const filename=splitFilename(s);
     const originalKnown=old&&!old.recovered&&!String(old.filenameProvenance||'').startsWith('Reconstructed');
-    return {...old,filename,documentId:old?.documentId||meta.documentId,description:s.description,date:s.date||'REVIEW',metadataIssue:old?.description===s.description&&old?.date===s.date?old?.metadataIssue:undefined,originalPosition:old?.originalPosition||s.order,originalTabNumber:s.tabIndex==null?undefined:old?.originalTabNumber||Number(String(s.label).match(/^TAB\s+(\d+)$/i)?.[1])||undefined,originalFilename:originalKnown?(old.originalFilename||old.filename):undefined,filenameProvenance:originalKnown?(filename===(old.originalFilename||old.filename)?'Source filename':'Renamed on extraction'):'Reconstructed — original unknown',tabFilename:s.tabIndex!=null&&els.preserveTabPdfs.checked?sanitizePdfFilename(s.label):'',sourceStartPage:s.startPage,sourceEndPage:s.endPage,sourceTabPage:s.tabPage, startPage:1,endPage:s.pageCount,pageCount:s.pageCount};
+    return {...old,filename,documentId:old?.documentId||meta.documentId,originalIndexDescription:meta.originalIndexDescription??old?.originalIndexDescription,originalIndexDate:meta.originalIndexDate??old?.originalIndexDate,description:s.description,date:s.date||'REVIEW',metadataIssue:old?.description===s.description&&old?.date===s.date?old?.metadataIssue:undefined,originalPosition:old?.originalPosition||s.order,originalTabNumber:s.tabIndex==null?undefined:old?.originalTabNumber||Number(String(s.label).match(/^TAB\s+(\d+)$/i)?.[1])||undefined,originalFilename:originalKnown?(old.originalFilename||old.filename):undefined,filenameProvenance:originalKnown?(filename===(old.originalFilename||old.filename)?'Source filename':'Renamed on extraction'):'Reconstructed — original unknown',tabFilename:s.tabIndex!=null&&els.preserveTabPdfs.checked?sanitizePdfFilename(s.label):'',sourceStartPage:s.startPage,sourceEndPage:s.endPage,sourceTabPage:s.tabPage, startPage:1,endPage:s.pageCount,pageCount:s.pageCount};
   });
   const m=createPartitionManifest(entries,recovery?.records||[],{state,operation:'Split PDF',source:recovery?.source||splitState.file?.name,binderFilename:splitState.file?.name,validation:{issues:[...(recovery?.issues||[])],indexPresent:false}});
+  sections.forEach(s=>{if(s.filenameTruncated)m.validation.issues.push({check:'Filename truncation (warning)',position:s.order,expected:`Automatic filename limit: ${currentFilenameLimit()}`,actual:filenameTruncationMessage(s)});});
   m.dividerAssets=getTabAssets().map(t=>({label:t.label,sourceTabPage:t.tabPage,empty:t.empty,exported:els.preserveTabPdfs.checked,filename:t.filename}));
   // Extracted files are separate PDFs: page ranges are local to each file.
   m.sections.forEach(r=>{if(/^REVIEW/i.test(r.status)||!indexDateKey(r.date))m.validation.issues.push({check:'Metadata review',position:r.order,expected:'Recognized date',actual:`${r.status} — ${r.date||'(missing)'}`});});
@@ -2542,6 +2563,7 @@ function makeManifestObject() {
     generatedAt: new Date().toISOString(),
     tabSemantics: 'position',
     filenameTemplate: els.filenameTemplate.value,
+    filenameLengthLimit: currentFilenameLimit(),
     splitSemantics: {
       normalCut: 'split-after-page; source page retained',
       tabDivider: 'divider page excluded from content output',
@@ -2568,6 +2590,7 @@ function makeManifestObject() {
       date: section.date,
       filename: splitFilename(section),
       filenameMode: section.filenameLocked ? 'manual' : 'template',
+      filenameTruncated: section.filenameTruncated,
       tabFilename: section.tabPage == null ? null : tabFilenameByPage.get(section.tabPage) ?? null,
     })),
   };
@@ -2668,6 +2691,7 @@ async function importSplitManifest(event) {
     });
 
     if (parsed.filenameTemplate) els.filenameTemplate.value = String(parsed.filenameTemplate);
+    if (parsed.filenameLengthLimit != null) els.filenameLengthLimit.value = String(recordFilenameLimit(parsed.filenameLengthLimit));
     rebuildManifest();
     setSplitStatus(`Imported manifest edits for ${applied} of ${currentSections.length} current section${currentSections.length === 1 ? '' : 's'}. Page divisions were not changed.`, 'success');
   } catch (error) {
@@ -2997,7 +3021,7 @@ function renderIndexPanel() {
       <td>${row.originalNumber || row.number || `M${index + 1}`}</td>
       <td>${row.pageIndex + 1}</td>
       <td>${escapeHtml(row.description || '')}</td>
-      <td>${escapeHtml(row.date || '')}</td>
+      <td>${escapeHtml(row.date || '')}${row.normalizationNotice?`<span class="record-filename-warning">${escapeHtml(row.normalizationNotice)}</span>`:''}</td>
       <td class="index-destination ${verdict}">${escapeHtml(destination)}<span class="index-verdict">${verdictLabel}</span></td>
     `;
     els.indexLinkBody.append(tr);
@@ -3645,7 +3669,7 @@ function renderBuildMatchDialog() {
     tr.innerHTML = `
       <td>${row.number}</td>
       <td>${escapeHtml(row.description || '')}</td>
-      <td>${escapeHtml(row.date || '')}</td>
+      <td>${escapeHtml(row.date || '')}${row.normalizationNotice?`<span class="record-filename-warning">${escapeHtml(row.normalizationNotice)}</span>`:''}</td>
       <td><select class="build-match-source-select" aria-label="Content PDF for index position ${row.number}"></select></td>
       <td><span class="sync-confidence ${confidence.className}">${confidence.label}</span><span class="sync-score">${Math.round((assignment?.score || 0) * 100)}% similarity</span></td>
     `;
@@ -4830,7 +4854,7 @@ function renderInsertIndexPanel(plan = getInsertPlan(), validation = validateIns
       <td>${row.originalNumber || row.number || `M${index + 1}`}</td>
       <td>${row.pageIndex + 1}</td>
       <td>${escapeHtml(row.description || '')}</td>
-      <td>${escapeHtml(row.date || '')}</td>
+      <td>${escapeHtml(row.date || '')}${row.normalizationNotice?`<span class="record-filename-warning">${escapeHtml(row.normalizationNotice)}</span>`:''}</td>
       <td class="${item && (validation.prep.indexMatches || validation.indexCheck.manual) ? 'index-destination' : 'index-destination missing'}">${escapeHtml(destination)}${validation.prep.indexChecked&&!validation.prep.indexMatches&&!validation.indexCheck.manual?' (not verified)':''}</td>
     `;
     els.insertIndexBody.append(tr);
@@ -5874,7 +5898,7 @@ function renderSyncTable(prep=getEditPreparation('sync')) {
     tr.innerHTML = `
       <td><strong>${row.number}</strong></td>
       <td><strong>${escapeHtml(row.description)}</strong></td>
-      <td>${escapeHtml(row.date || '')}</td>
+      <td>${escapeHtml(row.date || '')}${row.normalizationNotice?`<span class="record-filename-warning">${escapeHtml(row.normalizationNotice)}</span>`:''}</td>
     `;
     tr.append(sourceCell);
     const confidenceCell = document.createElement('td');
@@ -6349,7 +6373,7 @@ function renderReorderIndexPanel(validation = validateReorderPlan()) {
       <td>${row.originalNumber || row.number || `M${index + 1}`}</td>
       <td>${row.pageIndex + 1}</td>
       <td>${escapeHtml(row.description || '')}</td>
-      <td>${escapeHtml(row.date || '')}</td>
+      <td>${escapeHtml(row.date || '')}${row.normalizationNotice?`<span class="record-filename-warning">${escapeHtml(row.normalizationNotice)}</span>`:''}</td>
       <td class="${item && validation.prep.index?.rowChecks.get(position)==='match' ? 'index-destination' : 'index-destination missing'}">${escapeHtml(destination)}</td>
     `;
     els.reorderIndexBody.append(tr);

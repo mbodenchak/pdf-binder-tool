@@ -64,3 +64,15 @@ test('email metadata and original index cells survive workbook export and reimpo
  const m=createBinderManifest([{filename:'25.08.15 Email @ 3^26pm - RE Attendance.pdf',description:'Email RE Attendance',date:'08/15/2025 @ 3:26 p.m.',documentId:'a'}]);
  const w=buildPrepWorkbook(fake,m),r=readPrepWorkbook(fake,w).sections[0];assert.equal(r.description,'Email @ 3:26pm - RE Attendance');assert.equal(r.date,'08/15/2025');assert.equal(r.originalIndexDescription,'Email RE Attendance');assert.equal(r.originalIndexDate,'08/15/2025 @ 3:26 p.m.');assert.equal(r.emailTime,'15:26');assert.equal(r.documentId,'a');
 });
+
+test('punctuation-aware document classification and same-day chronological priority agree with workbook caches',()=>{
+ const cases=[['IEP- Initial','IEP'],['IEP– Plan Review','IEP'],['IEP(Annual)','IEP'],['IEP Amendment- Transition','IEP'],['IEP NOM- Initial','IEP NOM'],['IEP NOM— 11/13/23','IEP NOM'],['IEP NOM 2/5/24','IEP NOM'],['AP- Initial','AP'],['Email RE Test','Email'],['IEPsome','Other'],['APPLICANT','Other'],['MDR','Other']];
+ const m=createBinderManifest(cases.map(([d])=>({filename:`26.01.01 ${d.replaceAll('/','_')}.pdf`})));
+ const w=buildPrepWorkbook(fake,m);cases.forEach(([_,type],i)=>{const r=m.sections[i];assert.equal(r.documentType,type);assert.equal(r.tiePriority,type==='IEP'?90:0);assert.equal(w.Sheets.Prep[`D${i+5}`].v,type);assert.equal(w.Sheets.Prep[`O${i+5}`].v,type==='IEP'?90:0);assert.match(w.Sheets.Prep[`D${i+5}`].f,/ -–—:/);});
+ const sorted=[...m.sections].sort((a,b)=>a.chronologicalRank-b.chronologicalRank);assert.ok(sorted.slice(-4).every(r=>r.documentType==='IEP'));
+});
+
+test('redundant meridiem notice, original cells and full description survive cached prepIndex round trip',()=>{
+ const date='12/03/2026 @ 13:09 pm',description='Email RE Test [long contextual annotation]';
+ const m=createBinderManifest([{filename:'26.12.03 Email @ 1^09pm - RE Test.pdf',description,date}]);const w=buildPrepWorkbook(fake,m),r=readPrepWorkbook(fake,w).sections[0];assert.equal(r.date,'12/03/2026');assert.equal(r.emailTime,'13:09');assert.equal(r.originalIndexDate,date);assert.equal(r.originalIndexDescription,description);assert.match(r.normalizationNotice,/13:09 pm → 1:09pm/);assert.match(r.description,/long contextual annotation/);assert.equal(r.status,'OK');
+});

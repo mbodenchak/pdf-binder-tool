@@ -56,3 +56,28 @@ test('ambiguous cross-page continuation is flagged, not silently attached',async
  const rows=await detectIndexRows(doc([[n(1,90),d('Report',90),a('08/15/2025',90)],[d('Unassigned text',730),n(2,702),d('MDR',702),a('08/16/2025',702),n(3,681),d('IEP',681),a('08/16/2025',681)]]),[0,1]);
  assert.ok(rows[0].parseIssue);assert.equal(rows[0].description,'Report');assert.equal(compareContentIndex(rows.map(r=>({description:r.description,date:r.date})),rows).ok,false);
 });
+
+test('24-hour times and consistent redundant meridiem normalize without weakening reconciliation',()=>{
+ const subject='Email RE Testing [additional context]';
+ const cases=[['15:23','15:23','3:23pm'],['03:23','03:23','3:23am'],['00:00','00:00','12:00am'],['12:00','12:00','12:00pm'],['23:59','23:59','11:59pm'],['13:09 pm','13:09','1:09pm'],['13:09 p.m.','13:09','1:09pm'],['00:09 am','00:09','12:09am']];
+ for(const [input,internal,label] of cases){
+  const raw={number:1,description:subject,date:`12/03/2026 @ ${input}`};
+  const r=normalizeEmailRecord(raw);assert.equal(r.date,'12/03/2026');assert.equal(r.description,`Email @ ${label} - RE Testing [additional context]`);assert.equal(r.emailTime,internal);assert.equal(r.originalIndexDate,raw.date);assert.equal(compareContentIndex([r],[raw]).ok,true);
+  const direct=normalizeEmailRecord({description:`Email @ ${input} - RE Testing [additional context]`,date:'12/03/2026'});assert.equal(direct.emailTime,internal);assert.equal(compareContentIndex([direct],[raw]).ok,true);
+ }
+ const r=normalizeEmailRecord({description:subject,date:'12/03/2026 @ 13:09 pm'});assert.match(r.normalizationNotice,/13:09 pm → 1:09pm/);assert.equal(normalizeEmailRecord(r).normalizationNotice,r.normalizationNotice);
+ assert.equal(recoverInsertRecord({originalPosition:1},r).normalizationNotice,r.normalizationNotice);
+ for(const invalid of ['13:09 am','00:09 pm','25:09','3:75 pm','24:00','24:00 pm']){
+  const row={number:1,description:subject,date:`12/03/2026 @ ${invalid}`};assert.ok(normalizeEmailMetadata(row.description,row.date).issue);assert.equal(compareContentIndex([r],[row]).ok,false);
+  assert.ok(normalizeEmailMetadata(`Email @ ${invalid} - Test`,'12/03/2026').issue);
+ }
+ assert.ok(normalizeEmailMetadata('Email @ 13:09 pm - Test','12/03/2026 @ 13:10').issue);
+ const file='26.12.03 Email @ 13^09 pm - RE Testing.pdf';const m=createBinderManifest([{filename:file}]);assert.equal(m.sections[0].emailTime,'13:09');assert.match(m.sections[0].normalizationNotice,/13:09 pm/);assert.match(m.sections[0].description,/1:09pm/);
+});
+
+test('mixed alignment and italic annotations stay attached to their row',async()=>{
+ // Synthetic text geometry: smaller second-line annotation and centered date,
+ // single-line row, then a three-line email with two date-cell baselines.
+ const p=[n(1,700),d('IEP- Initial - unsigned',700),t('[Origin A]',105,687,48,9),a('11/13/2023',693),n(2,670),d('Assessment',670),a('11/13/2023',670),n(3,650),d('Email RE Testing',650),t('[annotation continued',105,636,125,10),t('onto third line]',105,622,100,10),a('12/03/2026',643),t('@ 13:09 pm',495,628,58,10),n(4,601),d('MDR',601),a('12/07/2026',601)];
+ const rows=await detectIndexRows(doc([p]),[0]);assert.equal(rows.length,4);assert.equal(rows[0].description,'IEP- Initial - unsigned [Origin A]');assert.equal(rows[0].date,'11/13/2023');assert.equal(rows[2].description,'Email @ 1:09pm - RE Testing [annotation continued onto third line]');assert.equal(rows[2].date,'12/03/2026');assert.equal(rows[2].emailTime,'13:09');assert.ok(rows[2].normalizationNotice);assert.equal(rows[3].description,'MDR');
+});

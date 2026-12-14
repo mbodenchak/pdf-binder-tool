@@ -79,3 +79,12 @@ test('flexible input prefixes are standardized when generating new filenames',()
     assert.equal(renderRecordFilename(RECORD_FILENAME_TEMPLATE,{date:input,description:'AP/IEP: Notes'}),`${expected} AP_IEP^ Notes.pdf`);
   }
 });
+
+test('configurable automatic filename length retains full description and reports true truncation',async()=>{
+ const {renderRecordFilenameDetails,recordFilenameLimit}=await import('../src/filename-template.js');
+ const record={date:'12/01/2026',description:'Email @ 11:13pm - RE 11/30/26 Schedule ['+'a long contextual annotation '.repeat(3).trim()+']'};
+ const original=JSON.stringify(record);const small=renderRecordFilenameDetails(RECORD_FILENAME_TEMPLATE,record,120),medium=renderRecordFilenameDetails(RECORD_FILENAME_TEMPLATE,record,160),large=renderRecordFilenameDetails(RECORD_FILENAME_TEMPLATE,record,200);
+ assert.equal(small.truncated,true);assert.ok(small.filename.length<=120);assert.equal(medium.truncated,false);assert.equal(medium.filename,large.filename);assert.equal(parsePrepFilename(large.filename).description,record.description);assert.equal(JSON.stringify(record),original);assert.equal(recordFilenameLimit('160'),160);assert.equal(recordFilenameLimit('999'),120);
+ assert.equal(renderRecordFilenameDetails(RECORD_FILENAME_TEMPLATE,{date:'12/01/2026',description:'A'.repeat(300)},200).filename.length,200);
+ assert.equal(renderRecordFilenameDetails(RECORD_FILENAME_TEMPLATE,{date:'12/01/2026',description:'?'.repeat(300)+'Report'},120).truncated,false);
+});
