@@ -1,7 +1,7 @@
 import {createBinderManifest, parsePrepFilename} from './manifest-engine.js';
 import {recoverInsertRecord} from './insert-manifest.js';
-import {descriptionKey,indexDateKey,compareContentIndex} from './build-reconciliation.js';
-const signature = r => {const d=descriptionKey(r?.description), t=indexDateKey(r?.date);return d&&t?JSON.stringify([d,t]):'';};
+import {descriptionKey,indexDateKey,compareContentIndex,metadataKeys} from './build-reconciliation.js';
+const signature = r => {const k=metadataKeys(r);return !k.issue&&k.description&&k.date?JSON.stringify([k.description,k.date]):'';};
 const issue=(check,position,expected,actual)=>({check,position,expected,actual});
 // A partial workbook may have been renumbered by Excel. Never use its row
 // number as a source position unless it represents a complete binder.
@@ -15,7 +15,7 @@ export function recoverSourceRecords(sections, indexRows, imported=null) {
     else if(imported.length===sections.length){
       for(const s of sections){const r=imported.find(x=>x.order===s.originalPosition);const row=rowFor(s.originalPosition);
         if(!r){hard.push(`Original position ${s.originalPosition} is missing from the full workbook.`);continue;}
-        if(row&&((descriptionKey(row.description)&&descriptionKey(r.description)!==descriptionKey(row.description))||(indexDateKey(row.date)&&indexDateKey(r.date)!==indexDateKey(row.date))))hard.push(`Original TAB ${s.originalPosition}: workbook description/date differs from the original index.`);
+        if(row&&signature(row)&&signature(r)!==signature(row))hard.push(`Original TAB ${s.originalPosition}: workbook description/date differs from the original index.`);
         claimed.set(s.originalPosition,r);
       }
       if(!complete||sections.some(s=>!signature(rowFor(s.originalPosition))))issues.push(issue('Original index unverified','','Verify original workbook belongs to binder','Original index incomplete or unreadable; positional metadata requires review.'));
@@ -27,7 +27,8 @@ export function recoverSourceRecords(sections, indexRows, imported=null) {
       issues.push(issue('Partial prepIndex recovery','',`${sections.length} original records`,`${claimed.size} uniquely matched; ${sections.length-claimed.size} recovered from original index. Review source metadata.`));
     }
   }
-  if(!imported&&!complete&&sections.length)issues.push(issue('Original metadata incomplete','','Complete original index or workbook','Review reconstructed source records; original index is incomplete.'));
+  if(!imported&&(!complete||sections.some(s=>!signature(rowFor(s.originalPosition))))&&sections.length)issues.push(issue('Original metadata incomplete','','Complete original index or workbook','Review reconstructed source records; original index is incomplete.'));
+  for(const row of indexRows){const k=metadataKeys(row);if(k.issue)issues.push(issue('Original index row review',row.number,'Unambiguous original metadata',k.issue));}
   const usedNames=new Set([...claimed.values()].map(r=>r.filename.toLowerCase()));
   const records=sections.map(s=>{
     const r=claimed.get(s.originalPosition);

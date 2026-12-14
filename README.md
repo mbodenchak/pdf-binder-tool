@@ -1,4 +1,14 @@
-# PDF Binder Tool — browser-only MVP v0.22.5
+# PDF Binder Tool — browser-only MVP v0.22.6
+
+## v0.22.6 — Enhanced index compatibility
+
+- PDF index analysis accepts email times in the Description or Date cell (including a second line such as `@ 3:26 p.m.`). The shared normalizer derives a 24-hour time and preserves the original index wording/date when moving a timestamp into the standard description. No time is invented for untimed emails. Conflicts and malformed times require review; differences in time or date do not pass reconciliation.
+- Split recovery produces canonical names, e.g. `25.08.15 Email @ 3^26pm - RE Attendance.pdf`; the Date field is date-only, and the full original metadata remains available in revision exports. The original supplied index PDF is not visually rewritten. The 120-character automatic filename limit still applies.
+- All PDF index readers use the same page-aware parser, with top-aligned and centered row geometry. Multiline descriptions/date cells are kept together. A numbered row visibly continuing into the next numbered page can be joined when the layout and text indicate continuation; ambiguous continuations are flagged. The first-page link region is retained. A continuation-only page with no numbered rows, scanned image-only indexes, unusual table layouts and ambiguous geometry still require manual review/mapping. This is not general-purpose table OCR.
+- Prepare Records adds an optional **Same-day email times** checkbox for chronological sorting: only timed emails sharing a calendar date and priority are reordered among their existing slots. Untimed documents retain their slots; the IEP-last rule and manual priorities are preserved. Insert Documents and Excel's default chronological formulas retain their prior ordering rules. Exported Final order preserves the optional time sort.
+- **Email time in** selects Description or Date for Prepare Records clipboard output; HTML uses a line break in the Date cell, plain text uses a space to avoid creating extra rows. The default workbook Index Output remains time-in-description. Optional Binder Manifest fields record original index description/date and email time at export; the time is derived again from current metadata on reimport, rather than treating the exported time as an independent editable authority.
+- Tested all 71 Node tests (62 previous plus 9 new). Also compared all 90 rows of a converted four-page index with the source table using real PDF text coordinates adapted to PDF.js-shaped input; 16 timestamped entries and a cross-page row recovered. An older 20-row index was checked for centered row geometry. These are not live PDF.js/Word/Excel tests. No user records or original index files are included in this release. Full production build and real-browser round-trip remain to be verified locally.
+- No dependency changes. Preserve existing package-lock.json, .git, .github, and .nvmrc. Use Node 22 before running npm ci --include=optional, npm test, and npm run build.
 
 ## v0.22.5 — Trailing empty tab capacity
 

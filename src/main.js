@@ -1,3 +1,6 @@
+import {detectIndexRows,indexSourcePages} from './index-parser.js';
+import {normalizeEmailRecord} from './email-metadata.js';
+import {metadataKeys} from './build-reconciliation.js';
 import './styles.css';
 import { populatedSourceSections, trailingSplitTabCount, capacitySummary, capacityMetadata, appendUnusedTabs } from './tab-capacity.js';
 import { filenameDatePrefix, renderFilenameTemplateRaw, sanitizePdfFilename, sanitizeRecordFilename, renderRecordFilename, splitRecoveryFilenameFields, RECORD_FILENAME_TEMPLATE, SAFE_FILENAME_MAX_LENGTH, WINDOWS_RESERVED_BASENAMES } from './filename-template.js';
@@ -1389,7 +1392,7 @@ function parseTabularIndexRows(cellRows) {
     if (!cells.some(Boolean)) return;
     const parsed = rowFromCells(cells, inferredNumber);
     if (!parsed) return;
-    rows.push(parsed);
+    rows.push(normalizeEmailRecord(parsed));
     if (parsed.inferredNumber) inferredNumber += 1;
     else inferredNumber = Math.max(inferredNumber, parsed.number + 1);
   });
@@ -1485,14 +1488,15 @@ function parsePlainIndexText(text) {
   return groups.map((group) => {
     const parts = group.parts.map(normalizePastedCell).filter(Boolean);
     let date = '';
-    if (parts.length > 1 && looksLikePastedIndexDate(parts[parts.length - 1])) date = parts.pop();
+    if (parts.length > 2 && /^@\s*\d/.test(parts.at(-1)) && looksLikePastedIndexDate(parts.at(-2))) {const time=parts.pop();date=parts.pop()+' '+time;}
+    else if (parts.length > 1 && looksLikePastedIndexDate(parts[parts.length - 1])) date = parts.pop();
     return {
       number: group.number,
       description: normalizePastedCell(parts.join(' ')),
       date,
       inferredNumber: false,
     };
-  }).filter((row) => row.description);
+  }).filter((row) => row.description).map(normalizeEmailRecord);
 }
 
 function parsePastedRowNumber(value) {
@@ -2295,8 +2299,8 @@ function validateSections(sections) {
 
     if (!rawFilename) issues.errors.push('Output filename is blank.');
     if (!description) issues.warnings.push('Description is blank.');
-    if(!indexDateKey(section.date) && parsePrepFilename(splitFilename(section)).type==='Review')issues.warnings.push('Date metadata requires review in prepIndex.');
-    if (!section.filenameLocked && /\{\s*date(?:\s*:[^}]*)?\s*\}/.test(els.filenameTemplate.value) && filenameDatePrefix(section.date) === null) issues.warnings.push('Date cannot be converted to the standard filename prefix; review the date or edit the output filename.');
+    if(!metadataKeys(section).date && parsePrepFilename(splitFilename(section)).type==='Review')issues.warnings.push('Date metadata requires review in prepIndex.');
+    if (!section.filenameLocked && /\{\s*date(?:\s*:[^}]*)?\s*\}/.test(els.filenameTemplate.value) && filenameDatePrefix(normalizeEmailRecord(section).date) === null) issues.warnings.push('Date cannot be converted to the standard filename prefix; review the date or edit the output filename.');
     if (!label) issues.warnings.push('Label is blank.');
     if (section.pageCount > 150) issues.warnings.push(`Large section: ${section.pageCount} pages.`);
 
@@ -2418,8 +2422,7 @@ async function recoverSplitMetadata(file){
   splitState.recoveryBusy=true;renderManifestTable();
   try{
     const sections=splitPartitionStructure(), signature=splitSignature();
-    const rows=[];
-    for(let i=0;i<sections[0].tabIndex;i++)rows.push(...await detectIndexRowsOnPage(await doc.getPage(i+1),i));
+    const rows=await detectIndexRows(doc,Array.from({length:sections[0].tabIndex},(_,i)=>i));
     const imported=file?await readPrepIndexFile(file,{allowPartial:true}):null;
     if(doc!==splitState.pdfjsDoc||signature!==splitSignature())throw new Error('Divisions changed during recovery. Retry with the final divisions.');
     const recovered=recoverPartitionRecords(sections,rows,imported?.sections||null);
@@ -2447,7 +2450,7 @@ function splitPrepManifest(state){
     if(meta.identityRange!==range){meta.identityRange=range;meta.documentId=old?.documentId||makeId();}
     const filename=splitFilename(s);
     const originalKnown=old&&!old.recovered&&!String(old.filenameProvenance||'').startsWith('Reconstructed');
-    return {...old,filename,documentId:old?.documentId||meta.documentId,description:s.description,date:s.date||'REVIEW',originalPosition:old?.originalPosition||s.order,originalTabNumber:s.tabIndex==null?undefined:old?.originalTabNumber||Number(String(s.label).match(/^TAB\s+(\d+)$/i)?.[1])||undefined,originalFilename:originalKnown?(old.originalFilename||old.filename):undefined,filenameProvenance:originalKnown?(filename===(old.originalFilename||old.filename)?'Source filename':'Renamed on extraction'):'Reconstructed — original unknown',tabFilename:s.tabIndex!=null&&els.preserveTabPdfs.checked?sanitizePdfFilename(s.label):'',sourceStartPage:s.startPage,sourceEndPage:s.endPage,sourceTabPage:s.tabPage, startPage:1,endPage:s.pageCount,pageCount:s.pageCount};
+    return {...old,filename,documentId:old?.documentId||meta.documentId,description:s.description,date:s.date||'REVIEW',metadataIssue:old?.description===s.description&&old?.date===s.date?old?.metadataIssue:undefined,originalPosition:old?.originalPosition||s.order,originalTabNumber:s.tabIndex==null?undefined:old?.originalTabNumber||Number(String(s.label).match(/^TAB\s+(\d+)$/i)?.[1])||undefined,originalFilename:originalKnown?(old.originalFilename||old.filename):undefined,filenameProvenance:originalKnown?(filename===(old.originalFilename||old.filename)?'Source filename':'Renamed on extraction'):'Reconstructed — original unknown',tabFilename:s.tabIndex!=null&&els.preserveTabPdfs.checked?sanitizePdfFilename(s.label):'',sourceStartPage:s.startPage,sourceEndPage:s.endPage,sourceTabPage:s.tabPage, startPage:1,endPage:s.pageCount,pageCount:s.pageCount};
   });
   const m=createPartitionManifest(entries,recovery?.records||[],{state,operation:'Split PDF',source:recovery?.source||splitState.file?.name,binderFilename:splitState.file?.name,validation:{issues:[...(recovery?.issues||[])],indexPresent:false}});
   m.dividerAssets=getTabAssets().map(t=>({label:t.label,sourceTabPage:t.tabPage,empty:t.empty,exported:els.preserveTabPdfs.checked,filename:t.filename}));
@@ -2780,15 +2783,8 @@ async function loadBuildIndex(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     loadingTask = pdfjsLib.getDocument({ data: bytes });
     const pdf = await loadingTask.promise;
-    const rows = [];
-    let existingLinkRectsUsed = 0;
-
-    for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
-      const page = await pdf.getPage(pageIndex + 1);
-      const pageRows = await detectIndexRowsOnPage(page, pageIndex);
-      existingLinkRectsUsed += pageRows.filter((row) => row.rectSource === 'existing-link').length;
-      rows.push(...pageRows);
-    }
+    const rows = await detectIndexRows(pdf,Array.from({length:pdf.numPages},(_,i)=>i));
+    const existingLinkRectsUsed=rows.filter(row=>row.rectSource==='existing-link').length;
 
     if (revision !== buildState.indexRevision) return;
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
@@ -2820,173 +2816,6 @@ async function loadBuildIndex(file) {
     renderBuildTable();
     updateBuildStatusSummary();
   }
-}
-
-async function detectIndexRowsOnPage(page, pageIndex) {
-  const textContent = await page.getTextContent();
-  const items = textContent.items
-    .map(normalizeIndexTextItem)
-    .filter(Boolean);
-
-  const pageView = page.view || [0, 0, 612, 792];
-  const pageX0 = Number(pageView[0]) || 0;
-  const pageY0 = Number(pageView[1]) || 0;
-  const pageX1 = Number(pageView[2]) || 612;
-  const pageY1 = Number(pageView[3]) || 792;
-  const pageWidth = Math.max(1, pageX1 - pageX0);
-
-  const descriptionHeader = items.find((item) => normalizeIndexText(item.str) === 'description');
-  const dateHeader = items.find((item) => normalizeIndexText(item.str) === 'date');
-  const noHeader = items.find((item) => ['no', 'no.'].includes(normalizeIndexText(item.str)));
-  const headerY = descriptionHeader?.y ?? noHeader?.y ?? dateHeader?.y ?? null;
-
-  let numberItems = items
-    .map((item) => ({ item, number: parseIndexRowNumber(item.str) }))
-    .filter(({ item, number }) => Number.isInteger(number)
-      && number > 0
-      && number < 1000
-      && item.x < pageX0 + pageWidth * 0.24
-      && (headerY == null || item.y < headerY - 2));
-
-  // Numeric text can legitimately begin a Description (for example, "504 Plan").
-  // A broad left-page cutoff alone can therefore create a fake index row. Infer the
-  // actual number-column x track from the densest cluster of numeric candidates and
-  // keep only candidates aligned with that track. This tolerates the few-point shift
-  // between one- and two-digit right-aligned row numbers while rejecting numbers in
-  // the Description column.
-  if (numberItems.length >= 2) {
-    const clusterTolerance = Math.max(12, pageWidth * 0.025);
-    const candidatesByDensity = numberItems.map((candidate) => {
-      const cluster = numberItems.filter((other) => Math.abs(other.item.x - candidate.item.x) <= clusterTolerance);
-      const xs = cluster.map((entry) => entry.item.x).sort((a, b) => a - b);
-      const center = xs[Math.floor(xs.length / 2)];
-      return { candidate, cluster, center };
-    }).sort((a, b) => b.cluster.length - a.cluster.length || a.center - b.center);
-
-    const numberColumn = candidatesByDensity[0];
-    const keepTolerance = Math.max(18, pageWidth * 0.035);
-    numberItems = numberItems.filter((candidate) => Math.abs(candidate.item.x - numberColumn.center) <= keepTolerance);
-  }
-
-  numberItems.sort((a, b) => b.item.y - a.item.y || a.item.x - b.item.x);
-
-  // Keep only one visible number marker per row number/page location.
-  numberItems = numberItems.filter((candidate, index, list) => !list.slice(0, index).some((prior) => (
-    prior.number === candidate.number && Math.abs(prior.item.y - candidate.item.y) < 4
-  )));
-
-  if (!numberItems.length) return [];
-
-  let existingLinks = [];
-  try {
-    const annotations = await page.getAnnotations({ intent: 'any' });
-    existingLinks = annotations
-      .filter((annotation) => annotation?.subtype === 'Link' && Array.isArray(annotation.rect) && annotation.rect.length === 4)
-      .map((annotation) => ({ rect: normalizePdfRect(annotation.rect) }))
-      .filter((annotation) => annotation.rect);
-  } catch (error) {
-    console.warn(`Could not inspect existing index links on page ${pageIndex + 1}.`, error);
-  }
-
-  const dateLikeItems = items.filter((item) => looksLikeIndexDate(item.str) && item.x > pageX0 + pageWidth * 0.62);
-  const dateLeft = dateLikeItems.length
-    ? Math.min(...dateLikeItems.map((item) => item.x))
-    : dateHeader
-      ? dateHeader.x - pageWidth * 0.025
-      : pageX0 + pageWidth * 0.79;
-
-  const rows = [];
-  numberItems.forEach((candidate, index) => {
-    const currentY = candidate.item.y;
-    const previousY = index > 0 ? numberItems[index - 1].item.y : null;
-    const nextY = index < numberItems.length - 1 ? numberItems[index + 1].item.y : null;
-
-    let upper = previousY != null
-      ? (previousY + currentY) / 2
-      : headerY != null
-        ? (headerY + currentY) / 2
-        : currentY + Math.max(candidate.item.height * 1.4, 12);
-    let lower = nextY != null
-      ? (currentY + nextY) / 2
-      : currentY - Math.max(previousY != null ? (previousY - currentY) / 2 : 12, candidate.item.height * 1.4, 12);
-
-    upper = Math.min(pageY1, upper);
-    lower = Math.max(pageY0, lower);
-
-    const rowItems = items.filter((item) => item.y <= upper + 2 && item.y >= lower - 2);
-    const descriptionItems = rowItems.filter((item) => (
-      item.x > candidate.item.x + Math.max(candidate.item.width, 8) + 8
-      && item.x < dateLeft - 4
-      && parseIndexRowNumber(item.str) == null
-    ));
-    const dateItems = rowItems.filter((item) => item.x >= dateLeft - 4 && item.x <= pageX1);
-
-    const description = joinIndexTextItems(descriptionItems);
-    const date = joinIndexTextItems(dateItems);
-    if (!description) return;
-
-    // For an index with no usable existing link annotation, size the clickable
-    // rectangle to the actual Description text rather than the full table cell.
-    // PDF.js text-item y coordinates are baselines, so add modest ascent/descent
-    // allowances plus a small click-friendly padding around the union of all
-    // Description fragments in this row.
-    const horizontalPadding = 5;
-    const verticalPadding = 2.5;
-    const textLeft = descriptionItems.length
-      ? Math.min(...descriptionItems.map((item) => item.x))
-      : candidate.item.x + 24;
-    const textRight = descriptionItems.length
-      ? Math.max(...descriptionItems.map((item) => item.x + Math.max(item.width, 1)))
-      : textLeft + 20;
-    const textBottom = descriptionItems.length
-      ? Math.min(...descriptionItems.map((item) => item.y - item.height * 0.28))
-      : lower + 1;
-    const textTop = descriptionItems.length
-      ? Math.max(...descriptionItems.map((item) => item.y + item.height * 0.82))
-      : upper - 1;
-
-    const descriptionLeft = Math.max(pageX0, textLeft - horizontalPadding);
-    const descriptionRight = Math.min(
-      pageX1,
-      dateLeft - 4,
-      Math.max(descriptionLeft + 20, textRight + horizontalPadding),
-    );
-    const descriptionBottom = Math.max(lower + 0.5, textBottom - verticalPadding);
-    const descriptionTop = Math.min(upper - 0.5, textTop + verticalPadding);
-    let rect = normalizePdfRect([
-      descriptionLeft,
-      descriptionBottom,
-      descriptionRight,
-      descriptionTop,
-    ]);
-    let rectSource = 'text-bounds';
-
-    const linkMatch = existingLinks
-      .map((link) => ({
-        link,
-        distance: Math.abs(((link.rect[1] + link.rect[3]) / 2) - currentY),
-        overlaps: link.rect[3] >= lower && link.rect[1] <= upper,
-      }))
-      .filter((match) => match.overlaps)
-      .sort((a, b) => a.distance - b.distance)[0];
-
-    if (linkMatch?.link?.rect) {
-      rect = linkMatch.link.rect;
-      rectSource = 'existing-link';
-    }
-
-    if (!rect) return;
-    rows.push({
-      number: candidate.number,
-      pageIndex,
-      description,
-      date,
-      rect,
-      rectSource,
-    });
-  });
-
-  return rows;
 }
 
 function normalizeIndexTextItem(item) {
@@ -3468,12 +3297,13 @@ function getManifestOnlyReconciliation() {
           const position = index + 1;
           const row = byNumber.get(position);
           if (!row) return;
-          if (!prepIndexDescriptionsMatch(section.description, row.description)) {
+          const expected=metadataKeys(section), actual=metadataKeys(row);
+          if (expected.issue||actual.issue||expected.description!==actual.description) {
             indexResult.ok = false;
             indexResult.mismatches += 1;
             issues.push({ severity: 'error', check: 'Index description', position, expected: String(section.description || ''), actual: String(row.description || '') });
           }
-          if (!prepIndexDatesMatch(section.date, row.date)) {
+          if (!expected.date||expected.date!==actual.date) {
             indexResult.ok = false;
             indexResult.mismatches += 1;
             issues.push({ severity: 'error', check: 'Index date', position, expected: String(section.date || ''), actual: String(row.date || '') });
@@ -3685,6 +3515,8 @@ function buildMatchFilenameInfo(filename) {
 }
 
 function buildMatchScore(entry, row) {
+  const ek=metadataKeys(entry),rk=metadataKeys(row);
+  if(!ek.issue&&!rk.issue&&ek.description===rk.description&&ek.date&&ek.date===rk.date)return 1;
   const filenameInfo = buildMatchFilenameInfo(entry.file.name);
   const descriptions = [...new Set([
     String(entry.description || '').trim(),
@@ -4616,12 +4448,7 @@ async function loadInsertBinder(file) {
       };
     }));
 
-    const rows = [];
-    for (const pageIndex of insertState.frontMatterPageIndexes) {
-      const page = await pdf.getPage(pageIndex + 1);
-      const pageRows = await detectIndexRowsOnPage(page, pageIndex);
-      rows.push(...pageRows);
-    }
+    const rows = await detectIndexRows(pdf,insertState.frontMatterPageIndexes);
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     insertState.indexRows = rows;
   } catch (error) {
@@ -4660,15 +4487,8 @@ async function loadInsertReplacementIndex(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     loadingTask = pdfjsLib.getDocument({ data: bytes });
     const pdf = await loadingTask.promise;
-    const rows = [];
-    let existingLinkRectsUsed = 0;
-
-    for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
-      const page = await pdf.getPage(pageIndex + 1);
-      const pageRows = await detectIndexRowsOnPage(page, pageIndex);
-      existingLinkRectsUsed += pageRows.filter((row) => row.rectSource === 'existing-link').length;
-      rows.push(...pageRows);
-    }
+    const rows = await detectIndexRows(pdf,Array.from({length:pdf.numPages},(_,i)=>i));
+    const existingLinkRectsUsed=rows.filter(row=>row.rectSource==='existing-link').length;
 
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     insertState.replacementIndexInfo = {
@@ -4703,7 +4523,7 @@ function getInsertActiveIndexRows() {
 }
 
 function getInsertOldIndexPageIndexes() {
-  const pages = (insertState.indexRows || []).map((row) => row.pageIndex);
+  const pages = indexSourcePages(insertState.indexRows || []);
   const stored = insertState.manualIndexMappings;
   if (stored?.sourceKey?.startsWith('insert-existing:')) pages.push(...stored.mappings.map((mapping) => mapping.pageIndex));
   return [...new Set(pages)].sort((a, b) => a - b);
@@ -5399,7 +5219,7 @@ function editSource(mode){
   const s=editState(mode), rows=mode==='sync'?s.oldIndexRows:s.indexRows;
   const source=recoverSourceRecords(s.sourceSections,rows,s.prepIndex?.sections||null);
   source.prior=source.records.map(r=>({...r}));
-  source.records=source.records.map(r=>({...r,...s.metadataEdits.get(`old:${r.order}`)}));
+  source.records=source.records.map(r=>{const edit=s.metadataEdits.get(`old:${r.order}`);return {...r,...edit,...(edit&&(edit.description!==undefined||edit.date!==undefined)?{metadataIssue:undefined}:{})};});
   if(s.prepLoading)source.hard.push('Original prepIndex is loading.');
   if(s.prepError)source.hard.push(`Could not import original prepIndex: ${s.prepError}. Clear or replace it.`);
   return source;
@@ -5567,12 +5387,7 @@ async function loadSyncBinder(file) {
       };
     }));
 
-    const rows = [];
-    for (const pageIndex of syncState.frontMatterPageIndexes) {
-      const page = await pdf.getPage(pageIndex + 1);
-      const pageRows = await detectIndexRowsOnPage(page, pageIndex);
-      rows.push(...pageRows);
-    }
+    const rows = await detectIndexRows(pdf,syncState.frontMatterPageIndexes);
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     syncState.oldIndexRows = rows;
   } catch (error) {
@@ -5608,14 +5423,8 @@ async function loadSyncIndex(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     loadingTask = pdfjsLib.getDocument({ data: bytes });
     const pdf = await loadingTask.promise;
-    const rows = [];
-    let existingLinkRectsUsed = 0;
-    for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
-      const page = await pdf.getPage(pageIndex + 1);
-      const pageRows = await detectIndexRowsOnPage(page, pageIndex);
-      existingLinkRectsUsed += pageRows.filter((row) => row.rectSource === 'existing-link').length;
-      rows.push(...pageRows);
-    }
+    const rows = await detectIndexRows(pdf,Array.from({length:pdf.numPages},(_,i)=>i));
+    const existingLinkRectsUsed=rows.filter(row=>row.rectSource==='existing-link').length;
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     syncState.newIndexInfo = { pageCount: pdf.numPages, rows, existingLinkRectsUsed };
   } catch (error) {
@@ -5729,6 +5538,8 @@ function syncBigramDice(a, b) {
 }
 
 function syncSimilarity(a, b, dateA = '', dateB = '') {
+  const aa=normalizeEmailRecord({description:a,date:dateA}),bb=normalizeEmailRecord({description:b,date:dateB});
+  a=aa.description;b=bb.description;dateA=aa.date;dateB=bb.date;
   const na = normalizeSyncText(a);
   const nb = normalizeSyncText(b);
   if (!na || !nb) return 0;
@@ -6090,7 +5901,7 @@ function renderSyncOmissions() {
 }
 
 function getSyncOldIndexPageIndexes() {
-  return [...new Set((syncState.oldIndexRows || []).map((row) => row.pageIndex))].sort((a, b) => a - b);
+  return indexSourcePages(syncState.oldIndexRows || []);
 }
 
 async function buildSyncedBinder() {
@@ -6269,12 +6080,7 @@ async function loadReorderBinder(file) {
       };
     }));
 
-    const rows = [];
-    for (const pageIndex of reorderState.frontMatterPageIndexes) {
-      const page = await pdf.getPage(pageIndex + 1);
-      const pageRows = await detectIndexRowsOnPage(page, pageIndex);
-      rows.push(...pageRows);
-    }
+    const rows = await detectIndexRows(pdf,reorderState.frontMatterPageIndexes);
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     reorderState.indexRows = rows;
 
@@ -6326,15 +6132,8 @@ async function loadReorderReplacementIndex(file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     loadingTask = pdfjsLib.getDocument({ data: bytes });
     const pdf = await loadingTask.promise;
-    const rows = [];
-    let existingLinkRectsUsed = 0;
-
-    for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
-      const page = await pdf.getPage(pageIndex + 1);
-      const pageRows = await detectIndexRowsOnPage(page, pageIndex);
-      existingLinkRectsUsed += pageRows.filter((row) => row.rectSource === 'existing-link').length;
-      rows.push(...pageRows);
-    }
+    const rows = await detectIndexRows(pdf,Array.from({length:pdf.numPages},(_,i)=>i));
+    const existingLinkRectsUsed=rows.filter(row=>row.rectSource==='existing-link').length;
 
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     reorderState.replacementIndexInfo = {
@@ -6369,7 +6168,7 @@ function getReorderActiveIndexRows() {
 }
 
 function getReorderOldIndexPageIndexes() {
-  const pages = (reorderState.indexRows || []).map((row) => row.pageIndex);
+  const pages = indexSourcePages(reorderState.indexRows || []);
   const stored = reorderState.manualIndexMappings;
   if (stored?.sourceKey?.startsWith('reorder-existing:')) pages.push(...stored.mappings.map((mapping) => mapping.pageIndex));
   return [...new Set(pages)].sort((a, b) => a - b);
@@ -6891,12 +6690,7 @@ async function loadVolumesBinder(file) {
       };
     }));
 
-    const rows = [];
-    for (const pageIndex of volumesState.frontMatterPageIndexes) {
-      const page = await pdf.getPage(pageIndex + 1);
-      const pageRows = await detectIndexRowsOnPage(page, pageIndex);
-      rows.push(...pageRows);
-    }
+    const rows = await detectIndexRows(pdf,volumesState.frontMatterPageIndexes);
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     volumesState.indexRows = rows;
     if(volumesState.sourceSections.length<2) throw new Error('At least two populated documents are required to split into volumes.');
@@ -6934,14 +6728,8 @@ async function loadVolumeIndex(volumeNumber, file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     loadingTask = pdfjsLib.getDocument({ data: bytes });
     const pdf = await loadingTask.promise;
-    const rows = [];
-    let existingLinkRectsUsed = 0;
-    for (let pageIndex = 0; pageIndex < pdf.numPages; pageIndex += 1) {
-      const page = await pdf.getPage(pageIndex + 1);
-      const pageRows = await detectIndexRowsOnPage(page, pageIndex);
-      existingLinkRectsUsed += pageRows.filter((row) => row.rectSource === 'existing-link').length;
-      rows.push(...pageRows);
-    }
+    const rows = await detectIndexRows(pdf,Array.from({length:pdf.numPages},(_,i)=>i));
+    const existingLinkRectsUsed=rows.filter(row=>row.rectSource==='existing-link').length;
     rows.sort((a, b) => a.number - b.number || a.pageIndex - b.pageIndex || b.rect[3] - a.rect[3]);
     volumesState[infoKey] = { pageCount: pdf.numPages, rows, existingLinkRectsUsed };
   } catch (error) {
@@ -6957,7 +6745,7 @@ async function loadVolumeIndex(volumeNumber, file) {
 }
 
 function getOldVolumeIndexPageIndexes() {
-  return [...new Set((volumesState.indexRows || []).map((row) => row.pageIndex))].sort((a, b) => a - b);
+  return indexSourcePages(volumesState.indexRows || []);
 }
 
 function getVolumeRange(volumeNumber) {

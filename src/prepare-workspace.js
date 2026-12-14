@@ -54,6 +54,7 @@ export function initPrepareWorkspace({readWorkbook,exportWorkbook,sendToBuild}){
  }
  function add(inputs){if(busy)return;const result=addPreparedInputs(records,inputs);records=result.records;render();status(`${result.added} added; ${result.attached} PDFs attached.${result.skipped.length?` ${result.skipped.length} duplicate, conflicting or invalid entries skipped: ${result.skipped.slice(0,4).join(', ')}${result.skipped.length>4?' …':''}`:''}`,result.skipped.length?'error':'success');}
  el('filter').addEventListener('change',refresh);
+ el('email-style').addEventListener('change',invalidateCopy);
  el('files').addEventListener('change',e=>{add([...e.target.files]);e.target.value='';});
  el('paste-add').addEventListener('click',()=>{const v=el('paste').value.split(/\r?\n/).filter(s=>s.trim());if(v.length){add(v);el('paste').value='';}});
  el('workbook').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(!f||busy)return;
@@ -61,9 +62,9 @@ export function initPrepareWorkspace({readWorkbook,exportWorkbook,sendToBuild}){
   busy=true;render();status('Reading prepIndex…');try{const data=await readWorkbook(f);records=importPreparedRecords(data.sections,records);previous=data.sections;source=f.name;status(`Imported ${data.sections.length} records from ${f.name}. Attach missing PDFs if needed.`,'success');}catch(error){status(`Import failed: ${error.message||error}`,'error');}finally{busy=false;render();}
  });
  el('clear').addEventListener('click',()=>{if(window.confirm('Clear all prepared records and attached PDFs?')){records=[];previous=[];source='';render();status('Preparation cleared.');}});
- el('sort').addEventListener('click',()=>{records=sortPreparedRecords(records);render();status('Chronological order applied. Review unresolved dates before export.','success');});
+ el('sort').addEventListener('click',()=>{records=sortPreparedRecords(records,{emailTime:el('email-time-sort').checked});render();status('Chronological order applied'+(el('email-time-sort').checked?', including same-day timed emails':'')+'. Review unresolved dates before export.','success');});
  el('export').addEventListener('click',()=>{const a=assessment();if(!a.ready||busy)return;try{exportWorkbook(a.manifest);status('prepIndex draft exported in the current order.','success');}catch(e){status(`Export failed: ${e.message||e}`,'error');}});
- async function copy(numbered){const a=assessment();if(!a.ready||busy)return;const payload=preparedClipboard(a.manifest.sections,numbered),token=++copyToken;
+ async function copy(numbered){const a=assessment();if(!a.ready||busy)return;const payload=preparedClipboard(a.manifest.sections,numbered,el('email-style').value),token=++copyToken;
   // Always provide a manual copy path if clipboard access is blocked by browser policy.
   const fallback=()=>{if(token!==copyToken)return;el('copy-text').value=payload.plain;el('copy-fallback').hidden=false;el('copy-text').focus();el('copy-text').select();status('Clipboard access unavailable. Copy the selected rows manually.');};
   try{if(!navigator.clipboard)throw Error('Clipboard unavailable');if(typeof ClipboardItem!=='undefined'&&navigator.clipboard.write){try{await navigator.clipboard.write([new ClipboardItem({'text/html':new Blob([payload.html],{type:'text/html'}),'text/plain':new Blob([payload.plain],{type:'text/plain'})})]);}catch{await navigator.clipboard.writeText(payload.plain);}}else await navigator.clipboard.writeText(payload.plain);if(token===copyToken){el('copy-fallback').hidden=true;status(`${records.length} index rows copied (${numbered?'No. / Description / Date':'Description / Date'}).`,'success');}}catch{fallback();}

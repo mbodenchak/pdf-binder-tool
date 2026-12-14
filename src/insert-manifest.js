@@ -1,13 +1,16 @@
+import {normalizeEmailRecord} from './email-metadata.js';
+import {metadataKeys} from './build-reconciliation.js';
 import {createBinderManifest, parsePrepFilename} from './manifest-engine.js';
 import {filenameDatePrefix} from './filename-template.js';
 
 // The existing PDF's physical position, not the replacement index, identifies a record.
 export function recoverInsertRecord(section, row) {
+  row=row?normalizeEmailRecord(row):null;
   const date = String(row?.date || '').trim();
   const prefix=filenameDatePrefix(date)||'';
   return {order:section.originalPosition, filename:`${prefix ? prefix+' ' : ''}[Recovered TAB ${section.originalPosition}].pdf`,
     description:row?.description || `Existing TAB ${section.originalPosition} content`, date:date || 'REVIEW',
-    documentId:section.documentId, tabFilename:'', recovered:true};
+    documentId:section.documentId, tabFilename:'', recovered:true,emailTime:row?.emailTime,originalIndexDescription:row?.originalIndexDescription,originalIndexDate:row?.originalIndexDate,metadataIssue:row?.metadataIssue||row?.parseIssue};
 }
 
 export function compareInsertIndex(records, rows, descriptionKey, dateKey) {
@@ -20,8 +23,10 @@ export function compareInsertIndex(records, rows, descriptionKey, dateKey) {
   }
   records.forEach((r,i)=>{
     const row=seen.get(i+1)[0];
-    if(!r.description || descriptionKey(r.description)!==descriptionKey(row.description)) issues.push({check:'Index description',position:i+1,expected:r.description||'(missing)',actual:row.description||'(missing)'});
-    if(!r.date || dateKey(r.date)!==dateKey(row.date)) issues.push({check:'Index date',position:i+1,expected:r.date||'(missing)',actual:row.date||'(missing)'});
+    const a=metadataKeys(r),b=metadataKeys(row);
+    if(a.issue||b.issue)issues.push({check:'Index metadata review',position:i+1,expected:'Unambiguous metadata',actual:a.issue||b.issue});
+    if(!a.description || a.description!==b.description) issues.push({check:'Index description',position:i+1,expected:r.description||'(missing)',actual:row.description||'(missing)'});
+    if(!a.date || a.date!==b.date) issues.push({check:'Index date',position:i+1,expected:r.date||'(missing)',actual:row.date||'(missing)'});
   });
   return issues;
 }

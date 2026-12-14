@@ -60,3 +60,7 @@ test('flexible filename prefixes preserve exact names, normalized metadata and w
   });
   for(const prefix of ['26.0.8','26.13.8','26.4.31','25.2.29','26.4.0','26.004.8','26.4.008','26.4e0.8','26.4.8.1','26.13','2026-2028','2026-2025','2026-27','1999-2000','2100-2101'])assert.equal(parsePrepFilename(`${prefix} Test.pdf`).type,'Review',prefix);
 });
+test('email metadata and original index cells survive workbook export and reimport',()=>{
+ const m=createBinderManifest([{filename:'25.08.15 Email @ 3^26pm - RE Attendance.pdf',description:'Email RE Attendance',date:'08/15/2025 @ 3:26 p.m.',documentId:'a'}]);
+ const w=buildPrepWorkbook(fake,m),r=readPrepWorkbook(fake,w).sections[0];assert.equal(r.description,'Email @ 3:26pm - RE Attendance');assert.equal(r.date,'08/15/2025');assert.equal(r.originalIndexDescription,'Email RE Attendance');assert.equal(r.originalIndexDate,'08/15/2025 @ 3:26 p.m.');assert.equal(r.emailTime,'15:26');assert.equal(r.documentId,'a');
+});

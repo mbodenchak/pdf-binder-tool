@@ -1,3 +1,4 @@
+import {normalizeEmailRecord,formatEmailIndexCells} from './email-metadata.js';
 // Shared data model for the browser-based preparation workspace. Files stay in memory.
 import {basename, parsePrepFilename, createBinderManifest} from './manifest-engine.js';
 import {indexDateKey} from './build-reconciliation.js';
@@ -24,7 +25,7 @@ export function preparedRecord(filename,file=null,prior=null){
  const p=parsePrepFilename(filename);
  return {filename,file,documentId:prior?.documentId||newId(),description:prior?.description??p.description,
  date:prior?.date??(p.type==='Review'?'':p.display),manualSort:sortOverrideText(prior?.manualSort),manualTie:text(prior?.manualTie),
- filenameProvenance:prior?.filenameProvenance,originalFilename:prior?.originalFilename};
+ filenameProvenance:prior?.filenameProvenance,originalFilename:prior?.originalFilename,originalIndexDescription:prior?.originalIndexDescription,originalIndexDate:prior?.originalIndexDate};
 }
 // Exact names only. Never silently replace a selected file or attach a similar name.
 export function addPreparedInputs(records,inputs){
@@ -48,9 +49,10 @@ export function importPreparedRecords(sections,records){
  const ids=new Set();for(const r of imported){if(ids.has(r.documentId))throw new Error('Duplicate document identity across imported and retained records. Remove the conflicting record before importing.');ids.add(r.documentId);}
  return imported;
 }
-export function assessPreparedRecord(r){
+export function assessPreparedRecord(raw){
+ const r=normalizeEmailRecord(raw);
  const parsed=parsePrepFilename(r.filename),description=text(r.description).trim(),date=prepareDate(r.date),manual=text(r.manualSort).trim(),manualDate=manual?prepareDate(manual):null;
- const problems=[];if(!/\.pdf$/i.test(r.filename)||/[\\/\r\n\t"]/.test(r.filename)||r.filename!==r.filename.trim())problems.push('Invalid source PDF filename');if(!description||/[\r\n\t]/.test(description))problems.push('Enter a single-line description');
+ const problems=[];if(r.metadataIssue)problems.push(r.metadataIssue);if(!/\.pdf$/i.test(r.filename)||/[\\/\r\n\t"]/.test(r.filename)||r.filename!==r.filename.trim())problems.push('Invalid source PDF filename');if(!description||/[\r\n\t]/.test(description))problems.push('Enter a single-line description');
  if(!date)problems.push('Enter a valid display date');
  if(manual&&(!manualDate||manualDate.kind!=='Exact'||manualDate.anchor<61))problems.push('Sort override must be a real date (MM/DD/YYYY, 1900-03-01 or later)');
  let override=manualDate?.kind==='Exact'?manualDate.anchor:'';
@@ -61,7 +63,7 @@ export function assessPreparedRecord(r){
  }
  const tie=text(r.manualTie).trim();if(tie&&(!/^[+-]?\d+$/.test(tie)||Math.abs(Number(tie))>999))problems.push('Priority must be an integer −999 to 999');
  const effectiveDate=date?.display||text(r.date);
- const seed={filename:r.filename,documentId:r.documentId,manualDisplay:changed?effectiveDate:'',manualSort:override,manualTie:tie?Number(tie):'',filenameProvenance:r.filenameProvenance,originalFilename:r.originalFilename};
+ const seed={filename:r.filename,documentId:r.documentId,manualDisplay:changed?effectiveDate:'',manualSort:override,manualTie:tie?Number(tie):'',filenameProvenance:r.filenameProvenance,originalFilename:r.originalFilename,originalIndexDescription:r.originalIndexDescription,originalIndexDate:r.originalIndexDate};
  const entry={filename:r.filename,documentId:r.documentId,description,date:effectiveDate};
  return {problems,seed,entry};
 }
@@ -86,16 +88,23 @@ export function preparedManifest(records,options={}){
  manifest.validation={issues};
  return {manifest,issues,ready:records.length>0&&!issues.length,missingFiles:records.filter(r=>!r.file).map(r=>r.filename)};
 }
-export function sortPreparedRecords(records){
+export function sortPreparedRecords(records, {emailTime=false}={}){
  const {manifest}=preparedManifest(records);const rank=new Map(manifest.sections.map(s=>[s.documentId,s.chronologicalRank]));
- return [...records].sort((a,b)=>rank.get(a.documentId)-rank.get(b.documentId));
+ const ordered=[...records].sort((a,b)=>rank.get(a.documentId)-rank.get(b.documentId));
+ if(!emailTime)return ordered;
+ // Sort timed emails within their same-day/same-priority slots. Untimed
+ // records keep their slots, manual priority takes precedence and IEPs stay last.
+ const byId=new Map(manifest.sections.map(s=>[s.documentId,s])), groups=new Map();
+ ordered.forEach((r,i)=>{const s=byId.get(r.documentId);if(!s.emailTime||s.dateType!=='Exact'||!Number.isInteger(s.sortAnchor)||/^REVIEW/.test(s.status))return;const k=JSON.stringify([s.date,s.sortAnchor,s.tiePriority]);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(i);});
+ for(const slots of groups.values()){const values=slots.map(i=>ordered[i]).sort((a,b)=>byId.get(a.documentId).emailTime.localeCompare(byId.get(b.documentId).emailTime));slots.forEach((i,j)=>ordered[i]=values[j]);}
+ return ordered;
 }
 export function movePreparedRecord(records,index,position){
  if(!Number.isInteger(position)||position<1||position>records.length||!records[index])return records;
  const next=[...records];next.splice(position-1,0,next.splice(index,1)[0]);return next;
 }
 const htmlEscape=s=>text(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-export function preparedClipboard(sections,numbered=false){
- const rows=sections.map(s=>[...(numbered?[s.order]:[]),s.description,s.date]);
- return {plain:rows.map(r=>r.map(v=>text(v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\r\n'),html:`<html><body><table>${rows.map(r=>`<tr>${r.map(v=>`<td>${htmlEscape(v)}</td>`).join('')}</tr>`).join('')}</table></body></html>`};
+export function preparedClipboard(sections,numbered=false,style="description"){
+ const rows=sections.map(s=>[...(numbered?[s.order]:[]),...formatEmailIndexCells(s,style)]);
+ return {plain:rows.map(r=>r.map(v=>text(v).replace(/[\t\r\n]+/g,' ')).join('\t')).join('\r\n'),html:`<html><body><table>${rows.map(r=>`<tr>${r.map(v=>`<td>${htmlEscape(v).replace(/\n/g,"<br>")}</td>`).join('')}</tr>`).join('')}</table></body></html>`};
 }

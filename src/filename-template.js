@@ -1,3 +1,4 @@
+import {normalizeEmailRecord} from './email-metadata.js';
 import { parsePrepFilename } from './manifest-engine.js';
 import { indexDateKey } from './build-reconciliation.js';
 
@@ -31,7 +32,8 @@ export function filenameDatePrefix(value) {
   return null;
 }
 
-export function renderFilenameTemplateRaw(template, context) {
+export function renderFilenameTemplateRaw(template, rawContext) {
+  const context=normalizeEmailRecord(rawContext);
   const source = String(template || '').trim() || '{order:02} - {description}.pdf';
   let rendered = source.replace(/\{([^}]+)\}/g, (_, tokenText) => {
     const [token, format] = String(tokenText).split(':');

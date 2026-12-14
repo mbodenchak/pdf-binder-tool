@@ -1,3 +1,4 @@
+import {normalizeEmailMetadata,normalizeEmailRecord} from './email-metadata.js';
 // Browser-local binder manifest lifecycle. Positions belong to a revision;
 // document IDs belong to the source document. No PDF bytes or paths are exported.
 const DAY = 86400000;
@@ -68,7 +69,7 @@ export function readPrepWorkbook(XLSX,workbook,{allowPartial=false}={}) {
     order:Number(r.order), filename:text(r.filename), description:text(r.description),
     date:workbookDisplayDate(r.date), status:text(r.status),
     documentId:text(get(r,['Document ID'])), tabFilename:text(get(r,['Tab Filename'])),
-    originalTabNumber:get(r,['Original Tab']),originalPosition:get(r,['Original Position']),volume:get(r,['Volume']),volumePosition:get(r,['Volume Position']),sourceStartPage:get(r,['Source Start Page']),sourceEndPage:get(r,['Source End Page']),sourceTabPage:get(r,['Source Tab Page']),startPage:get(r,['Output Start Page']),endPage:get(r,['Output End Page']),tabPage:get(r,['Output Tab Page']),pageCount:get(r,['Page Count']),originalFilename:get(r,['Original Filename']),volumeFilename:get(r,['Volume Filename']),filenameProvenance:get(r,['Filename provenance']),
+    originalTabNumber:get(r,['Original Tab']),originalPosition:get(r,['Original Position']),volume:get(r,['Volume']),volumePosition:get(r,['Volume Position']),sourceStartPage:get(r,['Source Start Page']),sourceEndPage:get(r,['Source End Page']),sourceTabPage:get(r,['Source Tab Page']),startPage:get(r,['Output Start Page']),endPage:get(r,['Output End Page']),tabPage:get(r,['Output Tab Page']),pageCount:get(r,['Page Count']),originalFilename:get(r,['Original Filename']),volumeFilename:get(r,['Volume Filename']),filenameProvenance:get(r,['Filename provenance']),originalIndexDescription:get(r,['Original index description']),originalIndexDate:get(r,['Original index date']),
   })).sort((a,b)=>a.order-b.order);
   if(!sections.length) throw new Error('Binder Manifest is empty. Recalculate and save in Excel.');
   const names=new Set(), ids=new Set();
@@ -109,19 +110,21 @@ export function readPrepWorkbook(XLSX,workbook,{allowPartial=false}={}) {
       if(!s.documentId) s.documentId=text(r.documentid);
     }
   }
-  return {schema:'pdf-binder-tool/prep-index-v3',sections};
+  return {schema:'pdf-binder-tool/prep-index-v3',sections:sections.map(r=>{const n=normalizeEmailRecord(r);if(n.metadataIssue)n.status='REVIEW: '+n.metadataIssue;return n;})};
 }
 export function createBinderManifest(entries,previous=[],options={}) {
   const prior=new Map(previous.map(r=>[r.filename,r]));
   const seen=new Set();
   const counts=new Map();
   for(const e of entries) counts.set(e.filename.toLowerCase(),(counts.get(e.filename.toLowerCase())||0)+1);
-  const sections=entries.map((e,i)=>{
+  const sections=entries.map((raw,i)=>{
+    const e=normalizeEmailRecord(raw);
     const old=e.freshIdentity?{}:(prior.get(e.filename)||{}), p=parsePrepFilename(e.filename);
     const description=nonblank(e.description)?text(e.description):p.description;
     const date=nonblank(e.date)?text(e.date):p.display;
     const manualDescription=description===p.description?'':description;
     let manualDisplay=nonblank(old.manualDisplay)?old.manualDisplay:'';
+    if(nonblank(manualDisplay)&&normalizeEmailMetadata(description,manualDisplay).time&&date!==text(manualDisplay))manualDisplay=date;
     let manualSort=nonblank(e.manualSort)?e.manualSort:nonblank(old.manualSort)?old.manualSort:'';
     const manualTie=nonblank(old.manualTie)?(Number.isFinite(Number(old.manualTie))?Number(old.manualTie):old.manualTie):'';
     if(nonblank(e.date) && date===p.display && p.type!=='Review') manualDisplay='';
@@ -131,12 +134,12 @@ export function createBinderManifest(entries,previous=[],options={}) {
     }
     const override=sortDate(manualSort), tie=nonblank(manualTie)?Number(manualTie):docType(description)==='IEP'?90:0;
     const effectiveDate=nonblank(manualDisplay)?workbookDisplayDate(manualDisplay):(p.type==='Review'&&override!=null?dateText(override):p.display);
-    let status=counts.get(e.filename.toLowerCase())>1?'REVIEW: DUPLICATE FILENAME':!description?'REVIEW: DESCRIPTION':p.type==='Review'&&override==null?'REVIEW: DATE PREFIX':nonblank(manualSort)&&override==null?'REVIEW: SORT DATE':!Number.isInteger(tie)||Math.abs(tie)>999?'REVIEW: TIE PRIORITY':p.type==='Review'?'OVERRIDE DATE':'OK';
+    let status=e.metadataIssue?'REVIEW: '+e.metadataIssue:counts.get(e.filename.toLowerCase())>1?'REVIEW: DUPLICATE FILENAME':!description?'REVIEW: DESCRIPTION':p.type==='Review'&&override==null?'REVIEW: DATE PREFIX':nonblank(manualSort)&&override==null?'REVIEW: SORT DATE':!Number.isInteger(tie)||Math.abs(tie)>999?'REVIEW: TIE PRIORITY':p.type==='Review'?'OVERRIDE DATE':'OK';
     let documentId=old.documentId||e.documentId||id(); if(seen.has(documentId)) documentId=id(); seen.add(documentId);
     return {order:i+1,filename:e.filename,description,date:effectiveDate,status,documentId,tabFilename:e.tabFilename||'',
       filenameProvenance:e.filenameProvenance||old.filenameProvenance||undefined,originalFilename:e.originalFilename||old.originalFilename||undefined,
       manualDescription,manualDisplay,manualSort:override??manualSort,manualTie, dateType:p.type,prefix:p.prefix,autoDisplay:p.display,autoAnchor:p.anchor,
-      sortAnchor:override??p.anchor,documentType:docType(description),tiePriority:Number.isFinite(tie)?tie:0};
+      emailTime:normalizeEmailMetadata(description,effectiveDate).time||undefined,originalIndexDescription:e.originalIndexDescription??old.originalIndexDescription,originalIndexDate:e.originalIndexDate??old.originalIndexDate,metadataIssue:e.metadataIssue,sortAnchor:override??p.anchor,documentType:docType(description),tiePriority:Number.isFinite(tie)?tie:0};
   });
   [...sections].sort((a,b)=>a.sortAnchor-b.sortAnchor||a.tiePriority-b.tiePriority||a.order-b.order).forEach((r,i)=>r.chronologicalRank=i+1);
   const changes=[]; const current=new Map(sections.map(r=>[r.filename,r]));
@@ -193,7 +196,7 @@ export function buildPrepWorkbook(XLSX,manifest) {
     ['Order mode','Final','Change B3 to Chronological to sort by dates. Final mode requires positions 1–N exactly once.'],
     ['Raw Path / Filename','Filename','Description','Document Type','Date Type','Display Date','Manual Display Override','Manual Sort Date','Manual Tie Priority','Status','Date Prefix','Auto Display','Auto Sort Anchor','Effective Sort Anchor','Auto Tie Priority','Effective Tie Priority','Sort Key (date anchor)','Chronological Rank','Original Row','Final Position','Document ID','Manual Description','Effective Order','Clean Path','Filename Stem'],
   ]);
-  const partitionFields=[["Original Tab", "originalTabNumber"], ["Original Position", "originalPosition"], ["Volume", "volume"], ["Volume Position", "volumePosition"], ["Source Start Page", "sourceStartPage"], ["Source End Page", "sourceEndPage"], ["Source Tab Page", "sourceTabPage"], ["Output Start Page", "startPage"], ["Output End Page", "endPage"], ["Output Tab Page", "tabPage"], ["Page Count", "pageCount"], ["Original Filename", "originalFilename"], ["Volume Filename", "volumeFilename"], ["Filename provenance", "filenameProvenance"]];
+  const partitionFields=[["Original Tab", "originalTabNumber"], ["Original Position", "originalPosition"], ["Volume", "volume"], ["Volume Position", "volumePosition"], ["Source Start Page", "sourceStartPage"], ["Source End Page", "sourceEndPage"], ["Source Tab Page", "sourceTabPage"], ["Output Start Page", "startPage"], ["Output End Page", "endPage"], ["Output Tab Page", "tabPage"], ["Page Count", "pageCount"], ["Original Filename", "originalFilename"], ["Volume Filename", "volumeFilename"], ["Email time at export", "emailTime"], ["Original index description", "originalIndexDescription"], ["Original index date", "originalIndexDate"], ["Filename provenance", "filenameProvenance"]];
   const hasPartition=records.some(r=>partitionFields.some(([,k])=>nonblank(r[k])));
   const colName=n=>{let s='';for(;n>=0;n=Math.floor(n/26)-1)s=String.fromCharCode(65+n%26)+s;return s;};
   const put=(sheet,addr,v,f,z)=>{if(!f&&!nonblank(v))return;sheet[addr]={t:typeof v==='number'?'n':'s',v:v??'',...(f?{f}:{}),...(z?{z}:{})};};
@@ -254,7 +257,7 @@ export function buildPrepWorkbook(XLSX,manifest) {
   if(hasPartition)man['!cols'].push(...partitionFields.slice(0,-1).map(([h])=>({wch:h.includes('Filename')?48:18})));
   put(idx,'J1','Records');put(idx,'K1','Needs Review');put(idx,'J2',n,`SUMPRODUCT(--(Prep!$A$5:$A$${last}<>""))`);put(idx,'K2',records.filter(a=>/^REVIEW/.test(a.status)).length,`COUNTIF(Prep!$J$5:$J$${last},"REVIEW*")`);
   XLSX.utils.book_append_sheet(wb,idx,'Index Output');XLSX.utils.book_append_sheet(wb,man,'Binder Manifest');
-  const rules=XLSX.utils.aoa_to_sheet([['prepIndex v3 — Rules'],['Input','Behavior'],['A','Paste paths or filenames; exports use filenames only.'],['B3','Final = explicit positions (T). Chronological = rank (R).'],['G:I','Manual display date, real Excel sort date, integer priority -999 to 999.'],['T:V','Final position, persistent document ID, manual description.'],['Dates','yy.mm.dd; yyyy (1901–2099) before January-only and exact January records; yy.mm before day 1; yy-yy or yyyy-yyyy (consecutive school years) between Dec and Jan; [undated] last. Month/day may be one or two digits in input filenames.'],['IEP rule','IEP / IEP Amendment after other same-day records; IEP NOM separate.'],['Index Output','Copy B:C into Word. Resolve REVIEW statuses first.'],['Reimport','Recalculate and save in Excel after edits. Duplicate names or missing positions are rejected.'],['Capacity',capacity],['Revision state',manifest.state],['Source workbook',manifest.source],['Binder filename',manifest.binderFilename],['Mismatch override',manifest.validation.override?'Yes':'No'],['Audit','Change Log records this operation against imported manifest; not tamper-proof.']]);
+  const rules=XLSX.utils.aoa_to_sheet([['prepIndex v3 — Rules'],['Input','Behavior'],['A','Paste paths or filenames; exports use filenames only.'],['B3','Final = explicit positions (T). Chronological = rank (R).'],['G:I','Manual display date, real Excel sort date, integer priority -999 to 999.'],['T:V','Final position, persistent document ID, manual description.'],['Dates','yy.mm.dd; yyyy (1901–2099) before January-only and exact January records; yy.mm before day 1; yy-yy or yyyy-yyyy (consecutive school years) between Dec and Jan; [undated] last. Month/day may be one or two digits in input filenames.'],['IEP rule','IEP / IEP Amendment after other same-day records; IEP NOM separate.'],['Index Output','Copy B:C into Word. Resolve REVIEW statuses first. Email times are carried in descriptions. Email time at export is informational; the app derives time from current metadata on reimport.'],['Reimport','Recalculate and save in Excel after edits. Duplicate names or missing positions are rejected.'],['Capacity',capacity],['Revision state',manifest.state],['Source workbook',manifest.source],['Binder filename',manifest.binderFilename],['Mismatch override',manifest.validation.override?'Yes':'No'],['Audit','Change Log records this operation against imported manifest; not tamper-proof.']]);
   rules['!cols']=[{wch:28},{wch:100}];XLSX.utils.book_append_sheet(wb,rules,'Rules');
   const log=XLSX.utils.json_to_sheet(manifest.changes,{header:['at','operation','filename','documentId','previousPosition','newPosition','previousDescription','newDescription','previousDate','newDate','previousFilename','previousDocumentId']});log['!cols']=[{wch:26},{wch:20},{wch:50},{wch:39},{wch:18},{wch:18},{wch:45},{wch:45},{wch:16},{wch:16}];XLSX.utils.book_append_sheet(wb,log,'Change Log');
   const validation=XLSX.utils.aoa_to_sheet([['Revision validation'],['State',manifest.state],['Override',manifest.validation.override?'Yes':'No'],['Index verification',manifest.validation.indexPresent?(manifest.validation.indexChecked?(manifest.validation.indexMatches?'Matched':'Mismatch'):'Not reconciled (no completed index check)'):'No index supplied'],['Automatic index links suppressed',manifest.validation.automaticLinksSuppressed?'Yes':'No'],['Check','Position','Expected','Actual'],...(manifest.validation.issues||[]).map(x=>[x.check,x.position,x.expected,x.actual])]);validation['!cols']=[{wch:30},{wch:12},{wch:65},{wch:65}];XLSX.utils.book_append_sheet(wb,validation,'Validation');

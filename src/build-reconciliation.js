@@ -1,5 +1,6 @@
 // Compare numbered index rows to the actual current content order, not to a
 // proposed fuzzy assignment. No workbook or browser dependencies are needed.
+import {normalizeEmailMetadata} from './email-metadata.js';
 import {isCalendarYear} from './manifest-engine.js';
 const text = value => String(value ?? '').trim();
 export function descriptionKey(value) {
@@ -25,6 +26,10 @@ export function indexDateKey(value) {
   const date=new Date(Date.UTC(y,mo-1,d));
   return date.getUTCFullYear()===y&&date.getUTCMonth()+1===mo&&date.getUTCDate()===d?`day:${y}-${mo}-${d}`:'';
 }
+export function metadataKeys(record) {
+  const n=normalizeEmailMetadata(record?.description,record?.date);
+  return {description:descriptionKey(n.description),date:indexDateKey(n.date),issue:n.issue||record?.parseIssue||record?.metadataIssue||'',time:n.time};
+}
 export function compareContentIndex(entries, rows) {
   const issues=[]; const rowChecks=new Map();
   const issue=(check,position,expected,actual,severity='error')=>issues.push({scope:'content-index',severity,check,position,expected,actual});
@@ -34,15 +39,16 @@ export function compareContentIndex(entries, rows) {
   if(!sequential)issue('Index/content structure','',`One numbered row per PDF (1–${entries.length})`,`${rows.length} rows; missing, extra, duplicate or unnumbered positions require review`);
   const identities=new Map();
   entries.forEach((entry,i)=>{
-    const dk=descriptionKey(entry.description), dt=indexDateKey(entry.date);
+    const kx=metadataKeys(entry), dk=kx.description, dt=kx.date;
     if(dk&&dt){const k=JSON.stringify([dk,dt]);identities.set(k,(identities.get(k)||0)+1);}
   });
   entries.forEach((entry,i)=>{
     const position=i+1; const candidates=byNumber.get(position)||[];
     if(candidates.length!==1){rowChecks.set(position,'review');return;}
     const row=candidates[0]; const start=issues.length;
-    const ed=descriptionKey(entry.description), rd=descriptionKey(row.description);
-    const et=indexDateKey(entry.date), rt=indexDateKey(row.date);
+    const ek=metadataKeys(entry),rk=metadataKeys(row);
+    const ed=ek.description,rd=rk.description,et=ek.date,rt=rk.date;
+    if(ek.issue||rk.issue)issue('Index/content metadata review',position,'Unambiguous row metadata',ek.issue||rk.issue,'warning');
     if(!ed||!rd)issue('Index/content description review',position,row.description||'(missing)',entry.description||'(missing)','warning');
     else if(ed!==rd)issue('Index/content description',position,row.description,entry.description);
     if(!et||!rt)issue('Index/content date review',position,row.date||'(missing)',entry.date||'(unknown — edit display date)','warning');
